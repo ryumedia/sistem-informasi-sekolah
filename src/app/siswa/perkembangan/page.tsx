@@ -6,18 +6,32 @@ import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { collection, query, where, getDocs, orderBy, documentId, limit } from "firebase/firestore";
 import { MASTER_MAX } from "@/lib/firestoreQuery";
-import { ArrowLeft, Loader2, BarChart } from "lucide-react";
+import { ArrowLeft, Loader2, BarChart, Info } from "lucide-react";
 
 export default function SiswaPerkembanganPage() {
   const router = useRouter();
+
+  /** Satu baris nilai perkembangan yang sudah digabung dengan data tahap. */
+  interface BarisNilai {
+    id: string;
+    tahapId?: string;
+    nilai: number;
+    lingkup: string;
+    deskripsi: string;
+    keterangan: string[];
+    [key: string]: unknown;
+  }
+
   const [userData, setUserData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   
   const [semesterList, setSemesterList] = useState<any[]>([]);
   const [selectedSemester, setSelectedSemester] = useState("");
   
-  const [nilaiList, setNilaiList] = useState<any[]>([]);
+  const [nilaiList, setNilaiList] = useState<BarisNilai[]>([]);
   const [kriteriaMap, setKriteriaMap] = useState<Record<number, string>>({});
+  // Item yang keterangannya sedang ditampilkan di pop-up
+  const [keteranganItem, setKeteranganItem] = useState<BarisNilai | null>(null);
   const [loadingData, setLoadingData] = useState(false);
 
   // 1. Auth & User Data
@@ -131,12 +145,14 @@ export default function SiswaPerkembanganPage() {
         }
 
         // Gabungkan Data Nilai dengan Lingkup
-        const merged = rawNilai.map(item => {
+        const merged: BarisNilai[] = rawNilai.map((item) => {
             const tahap = tahapMap.get(item.tahapId);
             return {
                 ...item,
                 lingkup: tahap ? tahap.lingkup : "Lainnya",
-                deskripsi: item.namaTahap || tahap?.nama || "-"
+                deskripsi: item.namaTahap || tahap?.nama || "-",
+                // Keterangan tambahan dari tahap_perkembangan (bisa kosong pada data lama)
+                keterangan: Array.isArray(tahap?.keterangan) ? tahap.keterangan : []
             };
         });
 
@@ -157,6 +173,16 @@ export default function SiswaPerkembanganPage() {
 
     fetchNilai();
   }, [userData, selectedSemester]);
+
+  // Tutup pop-up keterangan dengan tombol Esc (pengganti ikon X)
+  useEffect(() => {
+    if (!keteranganItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKeteranganItem(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keteranganItem]);
 
   if (loading) return <div className="min-h-screen flex items-center justify-center bg-gray-50"><Loader2 className="w-8 h-8 animate-spin text-[#581c87]" /></div>;
 
@@ -202,6 +228,10 @@ export default function SiswaPerkembanganPage() {
                     {nilaiList.map((item, index) => {
                         // Tampilkan Header Lingkup jika berbeda dengan item sebelumnya
                         const showHeader = index === 0 || nilaiList[index - 1].lingkup !== item.lingkup;
+                        const daftarKeterangan: string[] = Array.isArray(item.keterangan)
+                            ? item.keterangan.filter((k: string) => (k || "").trim().length > 0)
+                            : [];
+                        const adaKeterangan = daftarKeterangan.length > 0;
                         return (
                             <div key={item.id}>
                                 {showHeader && (
@@ -210,9 +240,19 @@ export default function SiswaPerkembanganPage() {
                                     </h3>
                                 )}
                                 <div className="bg-white border border-gray-100 rounded-xl p-4 shadow-sm flex justify-between items-center gap-4 hover:shadow-md transition">
-                                    <div className="flex-1">
-                                        <p className="text-sm text-gray-700 font-medium leading-snug">{item.deskripsi}</p>
-                                    </div>
+                                    {/* Klik deskripsi -> pop-up keterangan (bila ada) */}
+                                    <button
+                                        type="button"
+                                        onClick={() => { if (adaKeterangan) setKeteranganItem(item); }}
+                                        disabled={!adaKeterangan}
+                                        title={adaKeterangan ? "Klik untuk melihat keterangan" : undefined}
+                                        className="flex-1 text-left disabled:cursor-default flex items-start gap-1.5"
+                                    >
+                                        <span className="text-sm text-gray-700 font-medium leading-snug flex-1">{item.deskripsi}</span>
+                                        {adaKeterangan && (
+                                            <Info className="w-3.5 h-3.5 text-[#581c87] shrink-0 mt-0.5" />
+                                        )}
+                                    </button>
                                     <div className={`
                                         flex items-center justify-center w-10 h-10 rounded-full font-bold text-xs shrink-0 shadow-sm
                                         ${item.nilai >= 4 ? 'bg-green-100 text-green-700' : 
@@ -230,6 +270,49 @@ export default function SiswaPerkembanganPage() {
             )}
         </div>
       </div>
+
+      {/* Pop-up Keterangan Deskripsi */}
+      {keteranganItem && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => setKeteranganItem(null)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b bg-gray-50">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-[#581c87]">
+                {keteranganItem.lingkup}
+              </p>
+              <h3 className="text-sm font-semibold text-gray-800 mt-0.5 leading-snug">
+                {keteranganItem.deskripsi}
+              </h3>
+            </div>
+            <div className="p-4 max-h-[60vh] overflow-y-auto">
+              <p className="text-xs font-medium text-gray-500 mb-2">Keterangan</p>
+              <ul className="space-y-2">
+                {(keteranganItem.keterangan || [])
+                  .filter((k: string) => (k || "").trim().length > 0)
+                  .map((k: string, i: number) => (
+                    <li key={i} className="flex gap-2 text-sm text-gray-700 leading-snug">
+                      <span className="shrink-0 w-4 text-right text-gray-400 text-xs mt-0.5">{i + 1}.</span>
+                      <span>{k}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+            <div className="p-3 border-t bg-gray-50 flex justify-end">
+              <button
+                onClick={() => setKeteranganItem(null)}
+                className="bg-[#581c87] text-white px-4 py-1.5 rounded-lg text-sm hover:bg-[#45156b] transition"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

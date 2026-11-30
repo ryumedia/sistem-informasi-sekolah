@@ -16,7 +16,7 @@ import {
   where,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { ArrowLeft, Pencil, Trash2, Loader2, Plus, X } from "lucide-react";
+import { ArrowLeft, Pencil, Trash2, Loader2, Plus, X, Minus } from "lucide-react";
 
 interface KelompokUsia {
   id: string;
@@ -29,6 +29,19 @@ interface TahapPerkembangan {
   lingkup: string;
   deskripsi: string;
   periode: string;
+  /**
+   * Beberapa keterangan tambahan untuk satu deskripsi.
+   * Disimpan sebagai array string di Firestore (`keterangan: string[]`).
+   * Data lama belum punya field ini -> diperlakukan sebagai array kosong.
+   */
+  keterangan?: string[];
+}
+
+interface DetailFormData {
+  lingkup: string;
+  deskripsi: string;
+  periode: string;
+  keterangan: string[];
 }
 
 interface Periode {
@@ -54,7 +67,12 @@ export default function KelolaPerkembanganPage() {
   const [details, setDetails] = useState<TahapPerkembangan[]>([]);
   const [loadingDetails, setLoadingDetails] = useState(true);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
-  const [detailFormData, setDetailFormData] = useState({ lingkup: "", deskripsi: "", periode: "" });
+  const [detailFormData, setDetailFormData] = useState<DetailFormData>({
+    lingkup: "",
+    deskripsi: "",
+    periode: "",
+    keterangan: [""],
+  });
   const [editingDetailId, setEditingDetailId] = useState<string | null>(null);
   const [isSubmittingDetail, setIsSubmittingDetail] = useState(false);
 
@@ -132,14 +150,17 @@ export default function KelolaPerkembanganPage() {
   const openDetailModal = (item?: TahapPerkembangan) => {
     if (item) {
       setEditingDetailId(item.id);
+      const existingKeterangan = Array.isArray(item.keterangan) ? item.keterangan : [];
       setDetailFormData({
         lingkup: item.lingkup,
         deskripsi: item.deskripsi,
         periode: item.periode || selectedPeriode,
+        // Pastikan minimal satu kotak kosong agar user bisa langsung mengetik.
+        keterangan: existingKeterangan.length > 0 ? [...existingKeterangan] : [""],
       });
     } else {
       setEditingDetailId(null);
-      setDetailFormData({ lingkup: "", deskripsi: "", periode: selectedPeriode });
+      setDetailFormData({ lingkup: "", deskripsi: "", periode: selectedPeriode, keterangan: [""] });
     }
     setIsDetailModalOpen(true);
   };
@@ -147,7 +168,26 @@ export default function KelolaPerkembanganPage() {
   const closeDetailModal = () => {
     setIsDetailModalOpen(false);
     setEditingDetailId(null);
-    setDetailFormData({ lingkup: "", deskripsi: "", periode: selectedPeriode });
+    setDetailFormData({ lingkup: "", deskripsi: "", periode: selectedPeriode, keterangan: [""] });
+  };
+
+  // --- Handler daftar keterangan (bisa lebih dari satu) ---
+  const handleAddKeterangan = () => {
+    setDetailFormData((prev) => ({ ...prev, keterangan: [...prev.keterangan, ""] }));
+  };
+
+  const handleChangeKeterangan = (index: number, value: string) => {
+    setDetailFormData((prev) => ({
+      ...prev,
+      keterangan: prev.keterangan.map((item, i) => (i === index ? value : item)),
+    }));
+  };
+
+  const handleRemoveKeterangan = (index: number) => {
+    setDetailFormData((prev) => {
+      const next = prev.keterangan.filter((_, i) => i !== index);
+      return { ...prev, keterangan: next.length > 0 ? next : [""] };
+    });
   };
 
   const handleSaveDetail = async (e: React.FormEvent) => {
@@ -155,16 +195,24 @@ export default function KelolaPerkembanganPage() {
     if (!ageGroupId) return;
     setIsSubmittingDetail(true);
     try {
+      // Buang kotak yang dibiarkan kosong agar tidak tersimpan string kosong.
+      const keterangan = detailFormData.keterangan
+        .map((k) => k.trim())
+        .filter((k) => k.length > 0);
+      const payload = {
+        lingkup: detailFormData.lingkup,
+        deskripsi: detailFormData.deskripsi,
+        periode: detailFormData.periode,
+        keterangan,
+        kelompokUsiaId: ageGroupId,
+      };
+
       if (editingDetailId) {
-        await updateDoc(doc(db, "tahap_perkembangan", editingDetailId), {
-          ...detailFormData,
-          kelompokUsiaId: ageGroupId,
-        });
+        await updateDoc(doc(db, "tahap_perkembangan", editingDetailId), payload);
         alert("Detail perkembangan berhasil diperbarui!");
       } else {
         await addDoc(collection(db, "tahap_perkembangan"), {
-          ...detailFormData,
-          kelompokUsiaId: ageGroupId,
+          ...payload,
           createdAt: new Date(),
         });
         alert("Detail perkembangan berhasil ditambahkan!");
@@ -380,6 +428,43 @@ export default function KelolaPerkembanganPage() {
                 <p className="text-xs text-gray-400 mt-1">
                   Kotak dapat ditarik ke bawah untuk memperluas area penulisan.
                 </p>
+              </div>
+
+              {/* Keterangan tambahan: bisa lebih dari satu, tidak tampil di tabel */}
+              <div className="space-y-2">
+                <label className="block text-sm font-medium text-gray-700">Keterangan</label>
+                {detailFormData.keterangan.map((nilai, index) => (
+                  <div key={index} className="flex items-start gap-2">
+                    <span className="mt-2 w-5 shrink-0 text-xs text-gray-400">{index + 1}.</span>
+                    <input
+                      type="text"
+                      className="w-full border rounded-lg p-2 text-sm focus:ring-2 focus:ring-[#581c87] outline-none text-gray-900"
+                      placeholder={`Keterangan ${index + 1}`}
+                      value={nilai}
+                      onChange={(e) => handleChangeKeterangan(index, e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveKeterangan(index)}
+                      className="p-2 shrink-0 text-red-600 hover:bg-red-50 rounded-lg transition"
+                      title="Hapus keterangan"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-gray-400">
+                    Keterangan bersifat opsional dan tidak ditampilkan di tabel.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleAddKeterangan}
+                    className="shrink-0 flex items-center gap-1 text-xs font-medium text-[#581c87] border border-[#581c87] px-2 py-1 rounded-lg hover:bg-[#581c87]/5 transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Tambah Keterangan
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Semester</label>

@@ -129,6 +129,34 @@ Yang sudah dikerjakan:
 
 ---
 
+## 4. Skema data: `tahap_perkembangan.keterangan` (2026-11-30)
+
+Halaman `/admin/Akademik/perkembangan/[id]` sekarang menyimpan **keterangan
+tambahan** untuk setiap deskripsi perkembangan:
+
+```ts
+tahap_perkembangan {
+  kelompokUsiaId: string;
+  lingkup: string;
+  deskripsi: string;
+  periode: string;
+  keterangan: string[];   // <-- BARU, opsional, bisa lebih dari 1
+  createdAt: Date;
+}
+```
+
+- Keterangan **tidak** ditampilkan di tabel daftar, hanya di modal tambah/edit.
+- Kotak yang dibiarkan kosong tidak disimpan (string kosong dibuang).
+- Dokumen lama belum punya field ini; UI memperlakukannya sebagai array kosong,
+  jadi **tidak perlu migrasi**.
+- Halaman lain yang membaca koleksi ini halaman penilaian dan rapor hanya
+  memakai `deskripsi`, sehingga aman.
+
+Kalau nanti keterangan ingin dicetak di rapor, tinggal tampilkan
+`item.keterangan.join("; ")` atau render sebagai daftar.
+
+---
+
 ## Checklist saat bersih-bersih nanti
 
 - [ ] `npx tsc --noEmit` lolos (exit 0)

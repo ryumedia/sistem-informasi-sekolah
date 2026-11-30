@@ -19,7 +19,7 @@ import {
   serverTimestamp,
   limit,
 } from "firebase/firestore";
-import { ArrowLeft, Loader2, Pencil, X } from "lucide-react";
+import { ArrowLeft, Loader2, Pencil, X, Info } from "lucide-react";
 import { MASTER_MAX } from "@/lib/firestoreQuery";
 
 interface Tahap {
@@ -28,6 +28,8 @@ interface Tahap {
   deskripsi: string;
   kelompokUsiaId?: string;
   periode?: string; // Semester tempat tahap ini berlaku
+  /** Keterangan tambahan (array) dari halaman Admin > Perkembangan. */
+  keterangan?: string[];
 }
 
 export default function DetailPerkembanganSiswaPage() {
@@ -54,6 +56,8 @@ export default function DetailPerkembanganSiswaPage() {
   const [loadingNilai, setLoadingNilai] = useState(false);
   const [editingTahapId, setEditingTahapId] = useState<string | null>(null);
   const [savingTahapId, setSavingTahapId] = useState<string | null>(null);
+  // Tahap yang keterangannya sedang ditampilkan di pop-up
+  const [keteranganTahap, setKeteranganTahap] = useState<Tahap | null>(null);
 
   // 1. Auth & Guru Data
   useEffect(() => {
@@ -255,6 +259,16 @@ export default function DetailPerkembanganSiswaPage() {
     }
   };
 
+  // Tutup pop-up keterangan dengan tombol Esc (pengganti ikon X)
+  useEffect(() => {
+    if (!keteranganTahap) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKeteranganTahap(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keteranganTahap]);
+
   if (loading) return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50">
       <Loader2 className="w-8 h-8 animate-spin text-[#581c87]" />
@@ -314,7 +328,29 @@ export default function DetailPerkembanganSiswaPage() {
                       </h4>
                     )}
                     <div className="flex justify-between items-start gap-4 py-2 border-b border-gray-50 hover:bg-gray-50 transition px-1 rounded">
-                      <p className="text-sm text-gray-700 flex-1 leading-snug">{tahap.deskripsi}</p>
+                      {/* Klik kartu deskripsi -> pop-up keterangan (bila ada) */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const daftar = Array.isArray(tahap.keterangan)
+                            ? tahap.keterangan.filter(k => (k || "").trim().length > 0)
+                            : [];
+                          if (daftar.length === 0) return; // tanpa keterangan: tetap seperti biasa
+                          setKeteranganTahap(tahap);
+                        }}
+                        disabled={!Array.isArray(tahap.keterangan) || tahap.keterangan.every(k => (k || "").trim().length === 0)}
+                        title={
+                          Array.isArray(tahap.keterangan) && tahap.keterangan.some(k => (k || "").trim().length > 0)
+                            ? "Klik untuk melihat keterangan"
+                            : undefined
+                        }
+                        className="flex-1 text-left disabled:cursor-default flex items-start gap-1.5"
+                      >
+                        <span className="text-sm text-gray-700 flex-1 leading-snug">{tahap.deskripsi}</span>
+                        {Array.isArray(tahap.keterangan) && tahap.keterangan.some(k => (k || "").trim().length > 0) && (
+                          <Info className="w-3.5 h-3.5 text-[#581c87] shrink-0 mt-0.5" />
+                        )}
+                      </button>
                       <div className="shrink-0">
                         {isEditing ? (
                           /* Mode Edit: pilihan nilai inline */
@@ -379,6 +415,49 @@ export default function DetailPerkembanganSiswaPage() {
           )}
         </div>
       </div>
+
+      {/* Pop-up Keterangan Deskripsi */}
+      {keteranganTahap && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => setKeteranganTahap(null)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b bg-gray-50">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-[#581c87]">
+                {keteranganTahap.lingkup}
+              </p>
+              <h3 className="text-sm font-semibold text-gray-800 mt-0.5 leading-snug">
+                {keteranganTahap.deskripsi}
+              </h3>
+            </div>
+            <div className="p-4 max-h-[60vh] overflow-y-auto">
+              <p className="text-xs font-medium text-gray-500 mb-2">Keterangan</p>
+              <ul className="space-y-2">
+                {(keteranganTahap.keterangan || [])
+                  .filter((k) => (k || "").trim().length > 0)
+                  .map((k, i) => (
+                    <li key={i} className="flex gap-2 text-sm text-gray-700 leading-snug">
+                      <span className="shrink-0 w-4 text-right text-gray-400 text-xs mt-0.5">{i + 1}.</span>
+                      <span>{k}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+            <div className="p-3 border-t bg-gray-50 flex justify-end">
+              <button
+                onClick={() => setKeteranganTahap(null)}
+                className="bg-[#581c87] text-white px-4 py-1.5 rounded-lg text-sm hover:bg-[#45156b] transition"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
