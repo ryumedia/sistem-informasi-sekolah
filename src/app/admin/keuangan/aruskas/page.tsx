@@ -3,19 +3,67 @@
 
 import { useState, useEffect } from "react";
 import { db, auth } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, addDoc, deleteDoc, doc, where, onSnapshot, Timestamp, limit } from "firebase/firestore";
+import {
+  collection,
+  getDocs,
+  getDocsFromCache,
+  query,
+  orderBy,
+  addDoc,
+  deleteDoc,
+  doc,
+  where,
+  onSnapshot,
+  Timestamp,
+  limit,
+  startAfter,
+  QueryDocumentSnapshot,
+  DocumentData,
+} from "firebase/firestore";
 import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
+import { parseTanggalArusKas } from "@/lib/arusKasTanggal";
 import { onAuthStateChanged } from "firebase/auth";
-import { Plus, ArrowUpCircle, ArrowDownCircle, Filter, X, Trash2, Wallet, Download, FileSpreadsheet, ChevronLeft, ChevronRight } from "lucide-react";
+import { Plus, ArrowUpCircle, ArrowDownCircle, X, Trash2, Wallet, Download, FileSpreadsheet, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 
 interface ArusKas {
   id: string;
-  tanggal: Date; // Mengubah tipe dari string ke Date
+  tanggal: Date; // Diubah dari string/Timestamp agar aman untuk data lama maupun baru
   cabang: string;
   nomenklatur: string;
   keterangan: string; // Kegiatan
   jenis: "Masuk" | "Keluar";
   nominal: number;
+  // Ditulis saat "Tambah Pemasukan/Pengeluaran" di halaman ini; "Tambahkan ke
+  // Arus Kas" dari Laporan Penerimaan/Realisasi tidak menulisnya.
+  createdAt?: Date;
+  refId?: string;
+}
+
+/** Salinan cache lokal hasil listener terakhir, dipakai bila server tidak bisa dihubungi. */
+const LAST_SNAPSHOT_KEY = "aruskas_last_snapshot";
+
+function readCachedArusKas(): ArusKas[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(LAST_SNAPSHOT_KEY);
+    if (!raw) return [];
+    return (JSON.parse(raw) as ArusKas[]).map(item => ({
+      ...item,
+      tanggal: new Date(item.tanggal),
+      createdAt: item.createdAt ? new Date(item.createdAt) : undefined,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedArusKas(list: ArusKas[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LAST_SNAPSHOT_KEY, JSON.stringify(list));
+  } catch {
+    // localStorage penuh / diblokir: abaikan, hanya cache bantuan.
+  }
 }
 
 export default function ArusKasPage() {
@@ -31,10 +79,16 @@ export default function ArusKasPage() {
   const [endDate, setEndDate] = useState(formatDate(new Date(now.getFullYear(), now.getMonth() + 1, 0)));
   const [filterCabang, setFilterCabang] = useState("");
   const [filterNomenklatur, setFilterNomenklatur] = useState("");
+  // Naikkan nilainya saat ada transaksi baru agar `useEffect` memuat ulang.
+  const [reloadKey, setReloadKey] = useState(0);
   
   const [cabangList, setCabangList] = useState<any[]>([]);
   const [nomenklaturList, setNomenklaturList] = useState<any[]>([]);
   const [dataList, setDataList] = useState<ArusKas[]>([]);
+  // Dokumen terakhir yang dimuat, untuk mengambil halaman berikutnya (startAfter).
+  const [nextCursor, setNextCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [userRole, setUserRole] = useState("");
 
@@ -96,50 +150,125 @@ export default function ArusKasPage() {
 
   useEffect(() => {
     setLoading(true);
-    // Dibatasi: dulu seluruh riwayat arus kas diunduh ulang tiap perubahan.
+    setHasMore(false);
+    setNextCursor(null);
+
+    // Tampilkan dulu hasil cache (instan, tanpa biaya baca) supaya kartu Total
+    // Pemasukan/Pengeluaran tidak sempat tampil 0 menunggu server.
+    const cached = readCachedArusKas();
+    if (cached.length > 0) {
+      setDataList(cached);
+      setLoading(false);
+    }
+
+    // Halaman pertama: 500 transaksi terbaru. Halaman berikutnya dimuat lewat
+    // tombol "Muat lebih banyak" (startAfter) sehingga data lama tetap terjangkau
+    // tanpa mengunduh seluruh 2.000+ dokumen sekaligus.
     const q = query(collection(db, "arus_kas"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
 
-    // Menggunakan onSnapshot untuk pembaruan real-time
-    const unsubscribe = onSnapshot(q, (querySnapshot) => {
-      const data: ArusKas[] = [];
-      querySnapshot.forEach((doc) => {
-        const docData = doc.data();
-        // Konversi Timestamp atau string ke objek Date
-        const tanggal = docData.tanggal instanceof Timestamp 
-          ? docData.tanggal.toDate() 
-          : new Date(docData.tanggal);
-
-        data.push({
-          id: doc.id,
+    const applySnapshot = (
+      querySnapshot: { docs: QueryDocumentSnapshot<DocumentData>[] }
+    ) => {
+      const data: ArusKas[] = querySnapshot.docs.map((docSnap) => {
+        const docData = docSnap.data();
+        return {
+          id: docSnap.id,
           ...docData,
-          tanggal: tanggal,
-        } as ArusKas);
+          // Data lama tersimpan sebagai string (dd/mm/yyyy, "November 2026", dsb.),
+          // sehingga tidak boleh hanya mengandalkan `instanceof Timestamp`.
+          tanggal: parseTanggalArusKas(docData.tanggal),
+          createdAt: docData.createdAt ? parseTanggalArusKas(docData.createdAt) : undefined,
+        } as ArusKas;
       });
       setDataList(data);
+      setNextCursor(querySnapshot.docs.length === DEFAULT_PAGE_SIZE
+        ? querySnapshot.docs[querySnapshot.docs.length - 1]
+        : null);
+      setHasMore(querySnapshot.docs.length === DEFAULT_PAGE_SIZE);
+      writeCachedArusKas(data);
       setLoading(false);
-    }, (error) => {
-      console.error("Error fetching real-time data:", error);
-      setLoading(false);
-    });
+    };
+
+    // Menggunakan onSnapshot untuk pembaruan real-time
+    const unsubscribe = onSnapshot(
+      q,
+      (querySnapshot) => applySnapshot(querySnapshot),
+      (error) => {
+        const code = (error as { code?: string })?.code || "";
+        // permission-denied pada bulan/transaksi tertentu bukan kegagalan fatal.
+        if (code !== "firestore/permission-denied") {
+          console.error("Error fetching real-time data:", error);
+        }
+        // Kuota habis / offline: jangan biarkan halaman kosong, pakai cache IndexedDB.
+        getDocsFromCache(q)
+          .then((snapshot) => applySnapshot(snapshot))
+          .catch(() => setLoading(false));
+      }
+    );
 
     return () => unsubscribe(); // Berhenti mendengarkan saat komponen unmount
-  }, []);
+  }, [reloadKey]);
 
-  const filteredData = dataList.filter((item) => {
-    // Konversi string tanggal dari filter menjadi objek Date untuk perbandingan yang akurat
-    const sDate = startDate ? new Date(startDate) : null;
-    const eDate = endDate ? new Date(endDate) : null;
+  /** Ambil 500 transaksi berikutnya (lebih lama) dan gabungkan ke daftar. */
+  const loadMore = async () => {
+    if (!nextCursor || isLoadingMore) return;
+    setIsLoadingMore(true);
+    try {
+      const q = query(
+        collection(db, "arus_kas"),
+        orderBy("tanggal", "desc"),
+        startAfter(nextCursor),
+        limit(DEFAULT_PAGE_SIZE)
+      );
+      const snapshot = await getDocs(q);
+      const more: ArusKas[] = snapshot.docs.map((docSnap) => {
+        const docData = docSnap.data();
+        return {
+          id: docSnap.id,
+          ...docData,
+          tanggal: parseTanggalArusKas(docData.tanggal),
+          createdAt: docData.createdAt ? parseTanggalArusKas(docData.createdAt) : undefined,
+        } as ArusKas;
+      });
 
-    // Set jam untuk memastikan perbandingan inklusif
-    if (sDate) sDate.setHours(0, 0, 0, 0);
-    if (eDate) eDate.setHours(23, 59, 59, 999);
+      setDataList(prev => {
+        const existing = new Set(prev.map(item => item.id));
+        const merged = [...prev, ...more.filter(item => !existing.has(item.id))];
+        writeCachedArusKas(merged);
+        return merged;
+      });
+      setNextCursor(snapshot.docs.length === DEFAULT_PAGE_SIZE
+        ? snapshot.docs[snapshot.docs.length - 1]
+        : null);
+      setHasMore(snapshot.docs.length === DEFAULT_PAGE_SIZE);
+    } catch (error) {
+      console.error("Error loading more arus kas:", error);
+      alert("Gagal memuat data berikutnya. Coba lagi.");
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
 
-    const matchDate = (!sDate || item.tanggal >= sDate) && (!eDate || item.tanggal <= eDate);
-    const matchCabang = filterCabang ? item.cabang === filterCabang : true;
-    const matchNomenklatur = filterNomenklatur ? item.nomenklatur === filterNomenklatur : true;
+  // Urutkan berdasarkan tanggal terbaru (bukan dikelompokkan per jenis).
+  // Data yang tanggalnya tidak dikenali ditaruh paling bawah.
+  const filteredData = dataList
+    .filter((item) => {
+      // Konversi string tanggal dari filter menjadi objek Date untuk perbandingan yang akurat
+      const sDate = startDate ? new Date(startDate) : null;
+      const eDate = endDate ? new Date(endDate) : null;
 
-    return matchDate && matchCabang && matchNomenklatur;
-  });
+      // Set jam untuk memastikan perbandingan inklusif
+      if (sDate) sDate.setHours(0, 0, 0, 0);
+      if (eDate) eDate.setHours(23, 59, 59, 999);
+
+      const tgl = item.tanggal.getTime();
+      const matchDate = (!sDate || tgl >= sDate.getTime()) && (!eDate || tgl <= eDate.getTime());
+      const matchCabang = filterCabang ? item.cabang === filterCabang : true;
+      const matchNomenklatur = filterNomenklatur ? item.nomenklatur === filterNomenklatur : true;
+
+      return matchDate && matchCabang && matchNomenklatur;
+    })
+    .sort((a, b) => b.tanggal.getTime() - a.tanggal.getTime());
 
   // Pagination Logic
   const indexOfLastItem = currentPage * itemsPerPage; 
@@ -188,7 +317,9 @@ export default function ArusKasPage() {
       });
       alert("Data berhasil disimpan!");
       setIsModalOpen(false);
-      // Tidak perlu fetchData() lagi karena onSnapshot sudah menangani pembaruan
+      // Muat ulang daftar sebagai cadangan bila listener realtime sempat gagal
+      // (kuota habis / offline) — dulu data baru tidak muncul sampai refresh.
+      setReloadKey(k => k + 1);
     } catch (error) {
       console.error("Error saving arus kas:", error);
       alert("Gagal menyimpan data.");
@@ -423,11 +554,26 @@ export default function ArusKasPage() {
         </div>
       </div>
 
+      {/* Muat halaman berikutnya (500 transaksi lebih lama) */}
+      {hasMore && !loading && (
+        <div className="flex justify-center">
+          <button
+            onClick={loadMore}
+            disabled={isLoadingMore}
+            className="px-4 py-2 rounded-lg border border-[#581c87] text-[#581c87] text-sm font-medium hover:bg-[#581c87]/5 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            {isLoadingMore ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+            {isLoadingMore ? "Memuat data..." : "Muat lebih banyak"}
+          </button>
+        </div>
+      )}
+
       {/* Pagination */}
       {!loading && filteredData.length > 0 && (
         <div className="flex flex-col md:flex-row justify-between items-center gap-4">
           <p className="text-sm text-gray-600">
             Menampilkan {indexOfFirstItem + 1} hingga {Math.min(indexOfLastItem, filteredData.length)} dari {filteredData.length} data
+            {hasMore && " (data lebih lama belum dimuat)"}
           </p>
           
           <div className="flex items-center gap-2">

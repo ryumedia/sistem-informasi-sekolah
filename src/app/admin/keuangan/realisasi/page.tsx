@@ -7,6 +7,7 @@ import { collection, getDocs, query, orderBy, where, doc, updateDoc, addDoc, lim
 import { onAuthStateChanged } from "firebase/auth";
 import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
 import { setBadgeCounts } from "@/lib/badgeCounts";
+import { toArusKasTimestamp } from "@/lib/arusKasTanggal";
 import { FileText, Filter, X, Save, Eye, Wallet, TrendingUp, TrendingDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { isGuruRole, isRoleIn } from "@/lib/roles";
 
@@ -235,8 +236,11 @@ export default function RealisasiPage() {
       const selisih = selectedItem.total - realisasiInput;
       
       // Logic: Catat ke Arus Kas sebagai Pengeluaran
+      // `tanggal` WAJIB berupa Timestamp: dulu ditulis sebagai string "YYYY-MM-DD",
+      // dan Firestore mengurutkan string di bawah Timestamp sehingga data ini
+      // terpotong oleh limit di halaman Arus Kas (pemasukan tampil 0).
       const baseArusKasData = {
-        tanggal: realisasiDate,
+        tanggal: toArusKasTimestamp(realisasiDate),
         cabang: selectedItem.cabang,
         nomenklatur: selectedItem.nomenklatur || "Realisasi Pengajuan", // Ambil dari pengajuan
         keterangan: selectedItem.barang, // Nama kegiatan/barang
