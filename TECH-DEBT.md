@@ -80,6 +80,55 @@ untuk keperluan lain.
 
 ---
 
+## 3. Kuota Firestore: query tanpa `limit` (dirapikan 2026-11-30)
+
+Gejala yang pernah muncul di production: dashboard & halaman admin loading lama
+lalu kosong, di console muncul `RPC 'Listen' ... 404`, lalu
+`FirebaseError: [code=resource-exhausted]: Quota exceeded`.
+
+Penyebab utamanya bukan jaringan, melainkan **jumlah document reads**:
+
+| Lokasi | Sebelum |
+|---|---|
+| `admin/layout.tsx` | 2 x `onSnapshot` ke SELURUH koleksi `pengajuan`, berjalan di setiap halaman admin |
+| `admin/page.tsx` | 4 `onSnapshot` + 2 listener bersarang untuk hitung statistik |
+| `biaya/penerimaan` | `onSnapshot` seluruh `pembayaran`; tiap callback mengunduh ulang seluruh `siswa` + `tagihan_siswa` |
+| `biaya/penagihan` | `onSnapshot` seluruh `tagihan_siswa` tanpa limit |
+| puluhan halaman lain | `getDocs(collection(db, "..."))` tanpa `limit` |
+
+Yang sudah dikerjakan:
+
+- `src/lib/firestoreQuery.ts` — konstanta `DEFAULT_PAGE_SIZE` (500) dan
+  `MASTER_MAX` (2000) untuk membatasi query.
+- `src/lib/badgeCounts.ts` — badge sidebar tidak lagi query sendiri; halaman
+  Pengajuan/Realisasi yang mengisi angkanya.
+- Dashboard memakai `getCountFromServer` / `getAggregateFromServer` (ditagih
+  ~1 read per query, bukan per dokumen).
+- Halaman guru & siswa (yang dulu hanya membaca ≤ beberapa dokumen) tetap
+  memakai `where(...)` sempit — tidak perlu limit.
+
+### Kalau kuota tetap habis
+
+1. Cek **Firebase Console → Billing/Usage**: kuota harian free tier (50.000
+   document reads) di-reset setiap tengah malam waktu Pasifik (sekitar jam
+   14.00–15.00 WIB). Selama kuota habis, error `resource-exhausted` akan terus
+   muncul walaupun kodenya sudah dioptimasi.
+2. Cek jendela waktu `onSnapshot` yang masih tersisa (pembayaran, tagihan,
+   arus kas, overtime). Kalau perlu, ganti ke `getDocs` + tombol refresh untuk
+   halaman yang tidak butuh realtime.
+3. Pertimbangkan Blaze plan bila pemakaian sudah rutin melewati free tier.
+
+### Belum dikerjakan (opsional, saat pemakaian landai)
+
+- Filter tanggal di query `pembayaran`, `tagihan_siswa`, `nilai_*` (sekarang
+  `limit` saja) agar jumlah dokumen per query lebih kecil lagi.
+- Pindahkan agregasi dashboard/statistik ke API route (Admin SDK) dengan cache
+  di Firestore, supaya halaman dibuka tanpa reads sama sekali.
+- Samakan karakter akhir baris (CRLF/LF) di file admin yang menyisakan
+  peringatan `LF will be replaced by CRLF` di Git.
+
+---
+
 ## Checklist saat bersih-bersih nanti
 
 - [ ] `npx tsc --noEmit` lolos (exit 0)

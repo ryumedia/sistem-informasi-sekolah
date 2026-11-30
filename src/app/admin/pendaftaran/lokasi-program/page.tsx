@@ -2,8 +2,9 @@
 
 import { useState, useEffect, FormEvent } from 'react';
 import { db } from '@/lib/firebase';
-import { collection, query, orderBy, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
+import { collection, query, orderBy, getDocs, addDoc, updateDoc, deleteDoc, doc, limit } from 'firebase/firestore';
 import { Loader2, PlusCircle, Edit, Trash2, X, MapPin, BookOpen, CalendarClock, Users, CheckCircle2 } from 'lucide-react';
+import { MASTER_MAX } from '@/lib/firestoreQuery';
 
 // --- INTERFACES ---
 interface Lokasi {
@@ -109,7 +110,7 @@ export default function LokasiProgramPage() {
         await addDoc(collection(db, "lokasi_pendaftaran"), formData);
       }
       // Refresh data
-      const snapshot = await getDocs(query(collection(db, "lokasi_pendaftaran"), orderBy("nama", "asc")));
+      const snapshot = await getDocs(query(collection(db, "lokasi_pendaftaran"), orderBy("nama", "asc"), limit(MASTER_MAX)));
       setLokasiList(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Lokasi)));
     } catch (error) {
       console.error("Error saving lokasi:", error);
@@ -137,7 +138,7 @@ export default function LokasiProgramPage() {
         await addDoc(collection(db, "program_pendaftaran"), formData);
       }
       // Refresh data
-      const snapshot = await getDocs(query(collection(db, "program_pendaftaran"), orderBy("nama", "asc")));
+      const snapshot = await getDocs(query(collection(db, "program_pendaftaran"), orderBy("nama", "asc"), limit(MASTER_MAX)));
       setProgramList(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Program)));
     } catch (error) {
       console.error("Error saving program:", error);
@@ -165,7 +166,7 @@ export default function LokasiProgramPage() {
         await addDoc(collection(db, "jadwal_trial"), formData);
       }
       // Refresh data
-      const snapshot = await getDocs(query(collection(db, "jadwal_trial"), orderBy("tanggal", "asc")));
+      const snapshot = await getDocs(query(collection(db, "jadwal_trial"), orderBy("tanggal", "asc"), limit(MASTER_MAX)));
       setJadwalList(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as JadwalTrial)));
     } catch (error) {
       console.error("Error saving jadwal:", error);
@@ -193,7 +194,7 @@ export default function LokasiProgramPage() {
         await addDoc(collection(db, "kuota_tematik"), formData);
       }
       // Refresh data
-      const snapshot = await getDocs(query(collection(db, "kuota_tematik"), orderBy("lokasi", "asc")));
+      const snapshot = await getDocs(query(collection(db, "kuota_tematik"), orderBy("lokasi", "asc"), limit(MASTER_MAX)));
       setKuotaTematikList(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as KuotaTematik)));
     } catch (error) {
       console.error("Error saving kuota tematik:", error);
@@ -217,7 +218,7 @@ export default function LokasiProgramPage() {
     try {
       await addDoc(collection(db, "program_full"), formData);
       // Refresh data
-      const snapshot = await getDocs(query(collection(db, "program_full"), orderBy("lokasi", "asc")));
+      const snapshot = await getDocs(query(collection(db, "program_full"), orderBy("lokasi", "asc"), limit(MASTER_MAX)));
       setProgramFullList(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ProgramFull)));
     } catch (error) {
       console.error("Error saving program full:", error);

@@ -3,7 +3,8 @@
 
 import { useState, useEffect } from "react";
 import { db, auth } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, addDoc, deleteDoc, doc, where, onSnapshot, Timestamp } from "firebase/firestore";
+import { collection, getDocs, query, orderBy, addDoc, deleteDoc, doc, where, onSnapshot, Timestamp, limit } from "firebase/firestore";
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
 import { onAuthStateChanged } from "firebase/auth";
 import { Plus, ArrowUpCircle, ArrowDownCircle, Filter, X, Trash2, Wallet, Download, FileSpreadsheet, ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -78,12 +79,12 @@ export default function ArusKasPage() {
     const fetchMasterData = async () => {
       try {
         // Cabang
-        const qCabang = query(collection(db, "cabang"), orderBy("nama", "asc"));
+        const qCabang = query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const snapCabang = await getDocs(qCabang);
         setCabangList(snapCabang.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
 
         // Nomenklatur
-        const qNomen = query(collection(db, "nomenklatur_keuangan"), orderBy("nama", "asc"));
+        const qNomen = query(collection(db, "nomenklatur_keuangan"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const snapNomen = await getDocs(qNomen);
         setNomenklaturList(snapNomen.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
       } catch (error) {
@@ -95,7 +96,8 @@ export default function ArusKasPage() {
 
   useEffect(() => {
     setLoading(true);
-    const q = query(collection(db, "arus_kas"), orderBy("tanggal", "desc"));
+    // Dibatasi: dulu seluruh riwayat arus kas diunduh ulang tiap perubahan.
+    const q = query(collection(db, "arus_kas"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
 
     // Menggunakan onSnapshot untuk pembaruan real-time
     const unsubscribe = onSnapshot(q, (querySnapshot) => {

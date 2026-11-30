@@ -14,7 +14,9 @@ import {
   where,
   orderBy,
   serverTimestamp,
+  limit,
 } from "firebase/firestore";
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
 import { Plus, Pencil, Trash2, X, Save, Filter } from "lucide-react";
 import { isGuruRole } from "@/lib/roles";
 
@@ -138,7 +140,7 @@ export default function NilaiPerkembanganPage() {
     const fetchInitialData = async () => {
       try {
         // 1. Fetch Data Nilai (Tabel Utama)
-        const qNilai = query(collection(db, "nilai_perkembangan"), orderBy("tanggal", "desc"));
+        const qNilai = query(collection(db, "nilai_perkembangan"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
         const snapNilai = await getDocs(qNilai);
         const nilaiData = snapNilai.docs.map((d) => ({ id: d.id, ...d.data() })) as NilaiPerkembangan[];
         setDataList(nilaiData);
@@ -157,7 +159,7 @@ export default function NilaiPerkembanganPage() {
         if (defaultSem) setFilterSemester(defaultSem.id);
 
         // 4. Fetch Master Tahap Perkembangan
-        const snapTahap = await getDocs(collection(db, "tahap_perkembangan"));
+        const snapTahap = await getDocs(query(collection(db, "tahap_perkembangan"), limit(MASTER_MAX)));
         setTahapList(snapTahap.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as TahapPerkembangan[]);
 
         // 5. Fetch Master Kelompok Usia (Untuk mapping jenjangUsia -> kelompokUsiaId)
@@ -439,7 +441,7 @@ export default function NilaiPerkembanganPage() {
       }
       closeModal();
       // Refresh Data Table
-      const qNilai = query(collection(db, "nilai_perkembangan"), orderBy("tanggal", "desc"));
+      const qNilai = query(collection(db, "nilai_perkembangan"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
       const snapNilai = await getDocs(qNilai);
       setDataList(snapNilai.docs.map((d) => ({ id: d.id, ...d.data() })) as NilaiPerkembangan[]);
     } catch (error) {

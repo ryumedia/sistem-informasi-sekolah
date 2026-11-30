@@ -15,7 +15,9 @@ import {
   updateDoc,
   deleteDoc,
   writeBatch,
+  limit,
 } from "firebase/firestore";
+import { MASTER_MAX } from '@/lib/firestoreQuery';
 import { ArrowLeft, Plus, Pencil, Trash2, Loader2, X, CircleDollarSign } from 'lucide-react';
 import Link from 'next/link';
 
@@ -122,9 +124,9 @@ export default function DetailPenagihanPage() {
         // Parallel fetching
         const [siswaSnap, jenisBiayaSnap, tagihanSnap, cabangSnap] = await Promise.all([
           getDoc(doc(db, "siswa", siswaId)),
-          getDocs(query(collection(db, "jenis_biaya"))),
+          getDocs(query(collection(db, "jenis_biaya"), limit(MASTER_MAX))),
           getDocs(query(collection(db, "tagihan_siswa"), where("siswaId", "==", siswaId), orderBy("tahun", "desc"))),
-          getDocs(collection(db, "cabang")),
+          getDocs(query(collection(db, "cabang"), limit(MASTER_MAX))),
         ]);
 
         if (!siswaSnap.exists()) {

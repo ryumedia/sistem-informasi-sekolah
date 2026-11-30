@@ -3,12 +3,13 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { db } from '@/lib/firebase';
-import { collection, query, orderBy, getDocs, getDocsFromCache, deleteDoc, doc, updateDoc, Timestamp } from 'firebase/firestore';
+import { collection, query, orderBy, limit, getDocs, getDocsFromCache, deleteDoc, doc, updateDoc, Timestamp } from 'firebase/firestore';
 import { Loader2, Eye, Edit, Trash2, X, Filter, RotateCcw, UserPlus, ReceiptText, Download } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
 import { id as localeId } from 'date-fns/locale';
 import { useLokasiKepalaSekolah, normalizeLokasi } from '@/hooks/useLokasiKepalaSekolah';
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
 
 interface SiswaBaruDetail {
   id: string;
@@ -72,51 +73,37 @@ export default function SiswaBaruPage() {
 
   useEffect(() => {
     let cancelled = false;
-    const q = query(collection(db, "siswa_baru_registrations"), orderBy("createdAt", "desc"));
+    const q = query(collection(db, "siswa_baru_registrations"), orderBy("createdAt", "desc"), limit(DEFAULT_PAGE_SIZE));
 
     const fetchData = async () => {
-      const maxRetries = 2;
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      // Coba dari cache dulu (instan & tanpa biaya baca), lalu dari server bila
+      // cache kosong/gagal. Dulu: 3 request berurutan + cache (memperlambat load
+      // dan menghabiskan kuota saat server sedang membatasi permintaan).
+      const fetchAttempts = [getDocsFromCache, getDocs];
+      for (let attempt = 0; attempt < fetchAttempts.length; attempt++) {
+        const fromCache = attempt === 0;
         try {
-          const snapshot = await getDocs(q);
+          const snapshot = await fetchAttempts[attempt](q);
           if (cancelled) return;
           const list = snapshot.docs.map(doc => ({
             id: doc.id,
             ...doc.data()
           } as SiswaBaruDetail));
+          if (fromCache && list.length === 0) continue;
           setRegistrations(list);
-          setIsOfflineData(false);
+          setIsOfflineData(fromCache);
           setLoading(false);
           return;
         } catch (error) {
           if (cancelled) return;
           console.error(`Error fetching new student registrations (percobaan ${attempt + 1}):`, error);
-          // Tunggu sebentar sebelum retry (backoff sederhana)
-          if (attempt < maxRetries) {
+          // Tunggu sebentar sebelum mencoba paksa dari server (backoff sederhana)
+          if (attempt < fetchAttempts.length - 1) {
             await new Promise(res => setTimeout(res, 1500 * (attempt + 1)));
             continue;
           }
-          // Semua retry gagal: fallback ke cache offline (jika ada)
-          try {
-            const cached = await getDocsFromCache(q);
-            if (cancelled) return;
-            const list = cached.docs.map(doc => ({
-              id: doc.id,
-              ...doc.data()
-            } as SiswaBaruDetail));
-            if (list.length > 0) {
-              setRegistrations(list);
-              setIsOfflineData(true);
-              setLoading(false);
-            } else {
-              setLoading(false);
-              alert("Gagal memuat data pendaftar siswa baru. Periksa koneksi internet Anda, lalu coba muat ulang halaman.");
-            }
-          } catch (cacheError) {
-            console.error("Cache offline juga tidak tersedia:", cacheError);
-            setLoading(false);
-            alert("Gagal memuat data pendaftar siswa baru. Periksa koneksi internet Anda, lalu coba muat ulang halaman.");
-          }
+          setLoading(false);
+          alert("Gagal memuat data pendaftar siswa baru. Periksa koneksi internet Anda, lalu coba muat ulang halaman.");
         }
       }
     };
@@ -127,7 +114,7 @@ export default function SiswaBaruPage() {
   useEffect(() => {
     const fetchCabang = async () => {
       try {
-        const q = query(collection(db, "lokasi_pendaftaran"), orderBy("nama", "asc"));
+        const q = query(collection(db, "lokasi_pendaftaran"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const snapshot = await getDocs(q);
         const list = snapshot.docs.map(doc => doc.data().nama as string);
         setCabangList(list);

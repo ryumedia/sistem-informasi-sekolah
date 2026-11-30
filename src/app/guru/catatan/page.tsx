@@ -4,8 +4,9 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
-import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc, serverTimestamp, Timestamp } from "firebase/firestore";
+import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc, serverTimestamp, Timestamp, limit } from "firebase/firestore";
 import { ArrowLeft, Loader2, Plus, Pencil, Trash2, Save, X, FileText, User, BarChart, Baby, Ruler, Scaling, Search } from "lucide-react";
+import { DEFAULT_PAGE_SIZE } from "@/lib/firestoreQuery";
 import { format } from "date-fns";
 
 // Pecah array menjadi beberapa bagian (Firestore 'in' maksimal 30 nilai)
@@ -159,7 +160,8 @@ export default function CatatanGuruPage() {
                 // B. Fetch Catatan Guru (Notes created by this teacher)
                 const qCatatan = query(
                     collection(db, "catatan_guru"),
-                    where("guruId", "==", guruData.id)
+                    where("guruId", "==", guruData.id),
+                    limit(DEFAULT_PAGE_SIZE)
                 );
                 const catatanSnap = await getDocs(qCatatan);
                 const notes = catatanSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as CatatanData));

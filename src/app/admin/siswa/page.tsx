@@ -3,7 +3,8 @@
 
 import { useState, useEffect, useRef } from "react";
 import { db, firebaseConfig, auth } from "@/lib/firebase";
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy, where } from "firebase/firestore";
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy, where, limit } from "firebase/firestore";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 import { initializeApp, deleteApp } from "firebase/app";
 import { getAuth, createUserWithEmailAndPassword, onAuthStateChanged } from "firebase/auth";
 import { Plus, X, Pencil, Trash2, Search, Lock, FileText, Upload, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
@@ -198,7 +199,7 @@ export default function DataSiswaPage() {
   const fetchSiswa = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, "siswa"), orderBy("nama", "asc"));
+      const q = query(collection(db, "siswa"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const querySnapshot = await getDocs(q);
       const data = querySnapshot.docs.map((doc) => ({
         id: doc.id,

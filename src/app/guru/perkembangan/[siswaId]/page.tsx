@@ -17,8 +17,10 @@ import {
   doc,
   getDoc,
   serverTimestamp,
+  limit,
 } from "firebase/firestore";
 import { ArrowLeft, Loader2, Pencil, X } from "lucide-react";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 
 interface Tahap {
   id: string;
@@ -117,7 +119,7 @@ export default function DetailPerkembanganSiswaPage() {
         setCabangRef(cabangInfo);
 
         // Semester
-        const snapSem = await getDocs(query(collection(db, "kpi_periode"), orderBy("createdAt", "desc")));
+        const snapSem = await getDocs(query(collection(db, "kpi_periode"), orderBy("createdAt", "desc"), limit(MASTER_MAX)));
         const sems = snapSem.docs.map(d => ({ id: d.id, ...d.data() }));
         setSemesterList(sems);
         const defSem = sems.find((s: any) => s.isDefault);
@@ -125,7 +127,7 @@ export default function DetailPerkembanganSiswaPage() {
         else if (sems.length > 0) setSelectedSemester(sems[0].id);
 
         // Tahap Perkembangan (semua diambil, difilter per semester di useEffect terpisah)
-        const snapTahap = await getDocs(collection(db, "tahap_perkembangan"));
+        const snapTahap = await getDocs(query(collection(db, "tahap_perkembangan"), limit(MASTER_MAX)));
         const tahaps = snapTahap.docs.map(d => ({ id: d.id, ...d.data() } as Tahap));
         tahaps.sort((a, b) => {
           if (a.lingkup < b.lingkup) return -1;
@@ -135,7 +137,7 @@ export default function DetailPerkembanganSiswaPage() {
         setAllTahaps(tahaps);
 
         // Master Kelompok Usia (untuk mapping jenjangUsia siswa -> ID)
-        const snapUsia = await getDocs(query(collection(db, "kelompok_usia"), orderBy("usia", "asc")));
+        const snapUsia = await getDocs(query(collection(db, "kelompok_usia"), orderBy("usia", "asc"), limit(MASTER_MAX)));
         setUsiaList(snapUsia.docs.map(d => ({ id: d.id, usia: (d.data() as any).usia || "" })));
 
         // Kriteria Nilai

@@ -9,14 +9,16 @@ import {
   where,
   orderBy,
   collectionGroup,
-  onSnapshot,
+  getDocs,
+  getCountFromServer,
   getAggregateFromServer,
+  limit,
   sum,
-  average,
-  Unsubscribe
+  average
 } from 'firebase/firestore';
 import { Building, Users, UserSquare, Star, ArrowDown, ArrowUp, Scale, Loader2, PieChart, BarChart3, Wallet } from 'lucide-react';
 import { isGuruRole } from '@/lib/roles';
+import { MASTER_MAX } from '@/lib/firestoreQuery';
 
 type TabName = 'umum' | 'keuangan' | 'kelas';
 
@@ -59,33 +61,34 @@ export default function AdminDashboard() {
     saldo: 0,
   });
 
-  // Ref untuk update incremental (listener menulis field-nya sendiri saja)
+  // Ref untuk update incremental (tiap query mengisi field-nya sendiri saja)
   const statsRef = useRef({ kelas: 0, siswa: 0, guru: 0, performance: 0 });
-  const kelasStatsUnsubs = useRef<Unsubscribe[]>([]);
 
   // Fetch Cabang List for Filter
+  // Dulu memakai onSnapshot -> koleksi dibaca ulang setiap ada perubahan dan di
+  // setiap kunjungan halaman. Cukup getDocs sekali + cache HTTP.
   useEffect(() => {
-    const fetchCabang = () => {
+    let cancelled = false;
+    const fetchCabang = async () => {
       try {
-        // onSnapshot: hasil instan dari cache lokal, update realtime dari server
-        const unsub = onSnapshot(query(collection(db, "cabang"), orderBy("nama", "asc")), (snap) => {
-          setCabangList(snap.docs.map(doc => {
-            const data = doc.data();
-            return {
-              id: doc.id,
-              nama: (data.nama as string) || "",
-              ...data
-            };
-          }));
-        });
-        return unsub;
+        const snap = await getDocs(
+          query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX))
+        );
+        if (cancelled) return;
+        setCabangList(snap.docs.map(doc => {
+          const data = doc.data();
+          return {
+            id: doc.id,
+            nama: (data.nama as string) || "",
+            ...data
+          };
+        }));
       } catch (err) {
         console.error("Error fetching cabang list:", err);
-        return undefined;
       }
     };
-    const cleanup = fetchCabang();
-    return () => cleanup?.();
+    fetchCabang();
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -102,39 +105,35 @@ export default function AdminDashboard() {
 
     const getBaseQuery = (col: string) => selectedCabang ? query(collection(db, col), where("cabang", "==", selectedCabang)) : collection(db, col);
 
-    const fetchGeneralStats = () => {
+    // Hitung dokumen pakai agregasi `count` di server: 1 query = ~1 dokumen yang
+    // ditagih, bukan sebanyak isi koleksi seperti `onSnapshot`/`getDocs`.
+    const fetchGeneralStats = async () => {
       const getBaseCountQuery = (col: string, extra: ReturnType<typeof where>[] = []) =>
         query(collection(db, col), ...(selectedCabang ? [where("cabang", "==", selectedCabang)] : []), ...extra);
 
-      // Pakai onSnapshot: angka muncul instan dari cache lokal, lalu realtime
-      const unsubKelas = onSnapshot(getBaseCountQuery("kelas"), snap => {
-        statsRef.current.kelas = snap.size;
-        setStats({ ...statsRef.current });
-      }, e => console.error(e));
+      const countDocs = (col: string, extra: ReturnType<typeof where>[] = []) =>
+        getCountFromServer(getBaseCountQuery(col, extra))
+          .then(agg => agg.data().count)
+          .catch(e => { console.error(`Gagal menghitung ${col}:`, e); return 0; });
 
-      const unsubSiswa = onSnapshot(getBaseCountQuery("siswa", [where("status", "==", "Aktif")]), snap => {
-        statsRef.current.siswa = snap.size;
-        setStats({ ...statsRef.current });
-      }, e => console.error(e));
-
-      const unsubGuru = onSnapshot(getBaseCountQuery("guru"), snap => {
-        statsRef.current.guru = snap.size;
-        setStats({ ...statsRef.current });
-      }, e => console.error(e));
+      const [kelas, siswa, guru] = await Promise.all([
+        countDocs("kelas"),
+        countDocs("siswa", [where("status", "==", "Aktif")]),
+        countDocs("guru"),
+      ]);
+      statsRef.current = { ...statsRef.current, kelas, siswa, guru };
+      setStats({ ...statsRef.current });
 
       const pQuery = selectedCabang
         ? query(collectionGroup(db, 'kpi_guru'), where('cabang', '==', selectedCabang))
         : collectionGroup(db, 'kpi_guru');
 
-      // Agregasi KPI tetap sekali ambil (tidak bisa di-cache seperti count)
-      getAggregateFromServer(pQuery, { avg: average('persentase') })
+      return getAggregateFromServer(pQuery, { avg: average('persentase') })
         .then(agg => {
           statsRef.current.performance = parseFloat((agg.data().avg || 0).toFixed(2));
           setStats({ ...statsRef.current });
         })
         .catch(e => console.warn("KPI aggregation skipped or failed:", e));
-
-      return () => { unsubKelas(); unsubSiswa(); unsubGuru(); };
     };
 
     const fetchKeuanganStats = async () => {
@@ -155,60 +154,52 @@ export default function AdminDashboard() {
       }
     };
 
-    const fetchKelasStats = () => {
-      // 1. onSnapshot kelas — instan dari cache lokal
-      const unsubKelas = onSnapshot(getBaseQuery("kelas"), kelasSnap => {
-        const classes = kelasSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as { id: string; namaKelas?: string; cabang?: string }));
+    const fetchKelasStats = async () => {
+      const [kelasSnap, siswaSnap] = await Promise.all([
+        getDocs(getBaseQuery("kelas")),
+        getDocs(query(getBaseQuery("siswa"), where("status", "==", "Aktif"))),
+      ]);
 
-        // 2. onSnapshot siswa aktif — instan dari cache lokal
-        const unsubSiswa = onSnapshot(query(getBaseQuery("siswa"), where("status", "==", "Aktif")), siswaSnap => {
-          const genderCounts: Record<string, { laki: number; perempuan: number }> = {};
+      const classes = kelasSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as { id: string; namaKelas?: string; cabang?: string }));
 
-          siswaSnap.docs.forEach(sdoc => {
-            const data = sdoc.data() as { cabang?: string; kelas?: string; jenisKelamin?: string };
-            const key = `${data.cabang || ''}_${data.kelas || ''}`;
-            if (!genderCounts[key]) genderCounts[key] = { laki: 0, perempuan: 0 };
-            if (data.jenisKelamin === 'Laki-laki') genderCounts[key].laki += 1;
-            else if (data.jenisKelamin === 'Perempuan') genderCounts[key].perempuan += 1;
-          });
+      const genderCounts: Record<string, { laki: number; perempuan: number }> = {};
+      siswaSnap.docs.forEach(sdoc => {
+        const data = sdoc.data() as { cabang?: string; kelas?: string; jenisKelamin?: string };
+        const key = `${data.cabang || ''}_${data.kelas || ''}`;
+        if (!genderCounts[key]) genderCounts[key] = { laki: 0, perempuan: 0 };
+        if (data.jenisKelamin === 'Laki-laki') genderCounts[key].laki += 1;
+        else if (data.jenisKelamin === 'Perempuan') genderCounts[key].perempuan += 1;
+      });
 
-          const processedKelasStats: KelasStatItem[] = classes.map((cls: { id: string; namaKelas?: string; cabang?: string }) => {
-            const key = `${cls.cabang || ''}_${cls.namaKelas || ''}`;
-            const counts = genderCounts[key] || { laki: 0, perempuan: 0 };
-            return {
-              id: cls.id,
-              namaKelas: cls.namaKelas || '',
-              cabang: cls.cabang || '',
-              laki: counts.laki,
-              perempuan: counts.perempuan,
-              jumlah: counts.laki + counts.perempuan
-            };
-          });
+      const processedKelasStats: KelasStatItem[] = classes.map((cls) => {
+        const key = `${cls.cabang || ''}_${cls.namaKelas || ''}`;
+        const counts = genderCounts[key] || { laki: 0, perempuan: 0 };
+        return {
+          id: cls.id,
+          namaKelas: cls.namaKelas || '',
+          cabang: cls.cabang || '',
+          laki: counts.laki,
+          perempuan: counts.perempuan,
+          jumlah: counts.laki + counts.perempuan
+        };
+      });
 
-          processedKelasStats.sort((a, b) => {
-            if (a.cabang !== b.cabang) return a.cabang.localeCompare(b.cabang);
-            return a.namaKelas.localeCompare(b.namaKelas);
-          });
+      processedKelasStats.sort((a, b) => {
+        if (a.cabang !== b.cabang) return a.cabang.localeCompare(b.cabang);
+        return a.namaKelas.localeCompare(b.namaKelas);
+      });
 
-          setKelasStatsList(processedKelasStats);
-        }, err => console.error("Error fetching siswa stats:", err));
-
-        kelasStatsUnsubs.current.push(unsubSiswa);
-      }, err => console.error("Error fetching kelas stats:", err));
-
-      kelasStatsUnsubs.current.push(unsubKelas);
+      setKelasStatsList(processedKelasStats);
     };
 
-    // Setup listener sinkron — cleanup dijalankan langsung saat efek re-run
+    // Data dimuat sekali per tab/filter, bukan listener realtime.
+    // Penting: `loadingTab` baru dimatikan setelah data benar-benar selesai
+    // dimuat, supaya tabel tidak sempat menampilkan "Tidak ada data" palsu.
     setLoadingTab(true);
-    let cleanup: (() => void) | undefined;
     const run = async () => {
       try {
-        if (activeTab === 'umum') cleanup = fetchGeneralStats();
-        else if (activeTab === 'kelas') {
-          fetchKelasStats();
-          cleanup = () => { kelasStatsUnsubs.current.forEach(u => u()); kelasStatsUnsubs.current = []; };
-        }
+        if (activeTab === 'umum') await fetchGeneralStats();
+        else if (activeTab === 'kelas') await fetchKelasStats();
         else if (activeTab === 'keuangan') await fetchKeuanganStats();
       } catch (error) {
         console.error(`Error fetching data for tab ${activeTab}:`, error);
@@ -217,7 +208,6 @@ export default function AdminDashboard() {
       }
     };
     run();
-    return () => cleanup?.();
   }, [activeTab, selectedCabang, isAuthDataLoaded, userRole]);
 
   const formatCurrency = (value: number) => {

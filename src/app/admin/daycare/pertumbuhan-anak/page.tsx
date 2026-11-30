@@ -1,7 +1,8 @@
 "use client";
 import { useState, useEffect } from 'react';
 import { db, auth } from "@/lib/firebase";
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, where, orderBy, Timestamp } from "firebase/firestore";
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, where, orderBy, Timestamp, limit } from "firebase/firestore";
+import { MASTER_MAX, DEFAULT_PAGE_SIZE } from '@/lib/firestoreQuery';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Plus, Pencil, Trash2, X, Loader2, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { format } from 'date-fns';
@@ -114,7 +115,7 @@ const PertumbuhanAnakPage = () => {
         setLoading(true);
         try {
             // Fetch Cabang
-            const cabangSnapshot = await getDocs(query(collection(db, "cabang"), orderBy("nama", "asc")));
+            const cabangSnapshot = await getDocs(query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX)));
             let allCabang = cabangSnapshot.docs.map(doc => {
                 const { id, ...data } = { id: doc.id, ...doc.data() };
                 return { id, ...data } as Cabang;
@@ -164,7 +165,7 @@ const PertumbuhanAnakPage = () => {
             setSiswaList(allSiswa);
 
             // Fetch Growth Data
-            const growthQuery = query(collection(db, "pertumbuhan_anak"), orderBy("tanggal", "desc"));
+            const growthQuery = query(collection(db, "pertumbuhan_anak"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
             const growthSnapshot = await getDocs(growthQuery);
             const allGrowthData = growthSnapshot.docs.map(doc => {
                 const data = doc.data() as GrowthData;

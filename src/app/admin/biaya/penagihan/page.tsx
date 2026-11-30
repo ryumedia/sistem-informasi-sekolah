@@ -1,11 +1,13 @@
-﻿﻿"use client";
+﻿"use client";
 
 import { useState, useEffect, useMemo } from 'react';
 import { db, auth } from "@/lib/firebase";
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
 import {
   collection,
   query,
   orderBy,
+  limit,
   getDocs,
   doc,
   where,
@@ -239,11 +241,11 @@ export default function PenagihanPage() {
       setLoading(true);
       try {
         const [cabangSnap, kelasSnap, siswaSnap, jenisBiayaSnap] = await Promise.all([
-          getDocs(query(collection(db, "cabang"), orderBy("nama", "asc"))),
-          getDocs(query(collection(db, "kelas"), orderBy("namaKelas", "asc"))),
-          getDocs(query(collection(db, "siswa"), where("status", "==", "Aktif"), orderBy("nama", "asc"))),
+          getDocs(query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX))),
+          getDocs(query(collection(db, "kelas"), orderBy("namaKelas", "asc"), limit(MASTER_MAX))),
+          getDocs(query(collection(db, "siswa"), where("status", "==", "Aktif"), orderBy("nama", "asc"), limit(MASTER_MAX))),
           // Tagihan diambil via listener real-time di bawah agar kolom "Terkirim" ikut ter-update
-          getDocs(query(collection(db, "jenis_biaya"), orderBy("nama", "asc"))),
+          getDocs(query(collection(db, "jenis_biaya"), orderBy("nama", "asc"), limit(MASTER_MAX))),
         ]);
 
         const cabangData = cabangSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Cabang));
@@ -270,10 +272,20 @@ export default function PenagihanPage() {
   // Listener real-time tagihan_siswa:
   // - status pembayaran ter-update otomatis
   // - kolom "Terkirim" ter-update tepat setelah notifikasi penagihan dikirim
+  // PENTING: dulu query ini tanpa `limit`, sehingga setiap perubahan satu tagihan
+  // membuat Firestore membaca ulang SELURUH koleksi tagihan_siswa (penyebab
+  // loading lama + "Quota exceeded"). Sekarang dibatasi 2 tahun terakhir.
+  const TAGIHAN_WINDOW_YEARS = 2;
   useEffect(() => {
     if (!currentUser) return;
+    const tahunMin = (currentYear - TAGIHAN_WINDOW_YEARS).toString();
     const unsubscribe = onSnapshot(
-      collection(db, "tagihan_siswa"),
+      query(
+        collection(db, "tagihan_siswa"),
+        where("tahun", ">=", tahunMin),
+        orderBy("tahun", "desc"),
+        limit(DEFAULT_PAGE_SIZE)
+      ),
       (snapshot) => {
         setTagihanList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Tagihan)));
       },

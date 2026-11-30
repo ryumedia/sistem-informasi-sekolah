@@ -14,8 +14,10 @@ import {
   query,
   orderBy,
   where,
+  limit,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 import { ArrowLeft, Pencil, Trash2, Loader2, Plus, X } from "lucide-react";
 
 interface IndikatorGroup {

@@ -14,7 +14,9 @@ import {
   where,
   orderBy,
   serverTimestamp,
+  limit,
 } from "firebase/firestore";
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
 import { Plus, Pencil, Trash2, X, Save, Filter } from "lucide-react";
 import { isGuruRole } from "@/lib/roles";
 
@@ -144,7 +146,7 @@ export default function NilaiTrilogiPage() {
     const fetchInitialData = async () => {
       try {
         // 1. Fetch Data Nilai (Tabel Utama)
-        const qNilai = query(collection(db, "nilai_trilogi"), orderBy("tanggal", "desc"));
+        const qNilai = query(collection(db, "nilai_trilogi"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
         const snapNilai = await getDocs(qNilai);
         const nilaiData = snapNilai.docs.map((d) => ({ id: d.id, ...d.data() })) as NilaiTrilogi[];
         setDataList(nilaiData);
@@ -163,11 +165,11 @@ export default function NilaiTrilogiPage() {
         if (defaultSem) setFilterSemester(defaultSem.id);
 
         // 4. Fetch Master Trilogi
-        const snapTrilogi = await getDocs(collection(db, "trilogi_groups"));
+        const snapTrilogi = await getDocs(query(collection(db, "trilogi_groups"), limit(MASTER_MAX)));
         setTrilogiList(snapTrilogi.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Trilogi[]);
 
         // Fetch all Sub Trilogi
-        const snapSubTrilogi = await getDocs(collection(db, "sub_trilogi"));
+        const snapSubTrilogi = await getDocs(query(collection(db, "sub_trilogi"), limit(MASTER_MAX)));
         const allSubs = snapSubTrilogi.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as SubTrilogi[];
         setMasterSubTrilogiList(allSubs);
 
@@ -445,7 +447,7 @@ export default function NilaiTrilogiPage() {
       }
       closeModal();
       // Refresh Data Table
-      const qNilai = query(collection(db, "nilai_trilogi"), orderBy("tanggal", "desc"));
+      const qNilai = query(collection(db, "nilai_trilogi"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
       const snapNilai = await getDocs(qNilai);
       setDataList(snapNilai.docs.map((d) => ({ id: d.id, ...d.data() })) as NilaiTrilogi[]);
     } catch (error) {

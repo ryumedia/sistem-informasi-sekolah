@@ -2,8 +2,9 @@
 
 import { useState, useEffect } from "react";
 import { db } from "@/lib/firebase";
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy } from "firebase/firestore";
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy, limit } from "firebase/firestore";
 import { Plus, X, Pencil, Trash2 } from "lucide-react";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 
 interface Cabang {
   id: string;
@@ -34,7 +35,7 @@ export default function PengaturanCabangPage() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, "cabang"), orderBy("nama", "asc"));
+      const q = query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const querySnapshot = await getDocs(q);
       const data = querySnapshot.docs.map((doc) => ({
         id: doc.id,

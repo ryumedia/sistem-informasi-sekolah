@@ -15,7 +15,9 @@ import {
   doc,
   where,
   Timestamp,
+  limit,
 } from "firebase/firestore";
+import { MASTER_MAX, DEFAULT_PAGE_SIZE } from '@/lib/firestoreQuery';
 import { Plus, Pencil, Trash2, X, Loader2, Eye, Search, ChevronLeft, ChevronRight } from "lucide-react";
 import { format } from "date-fns";
 import { isGuruRole } from "@/lib/roles";
@@ -145,7 +147,7 @@ export default function AktivitasHarianPage() {
       setLoading(true);
       try {
         // --- Fetch Cabang ---
-        const cabangSnapshot = await getDocs(query(collection(db, "cabang"), orderBy("nama", "asc")));
+        const cabangSnapshot = await getDocs(query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX)));
         let allCabang = cabangSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Cabang));
 
         // Filter Cabang jika Caregiver/Guru
@@ -215,7 +217,7 @@ export default function AktivitasHarianPage() {
         setAktivitasChecklist(aktivitasData);
 
         // --- Fetch Laporan ---
-        const laporanSnapshot = await getDocs(query(collection(db, "daycare_laporan_harian"), orderBy("tanggal", "desc")));
+        const laporanSnapshot = await getDocs(query(collection(db, "daycare_laporan_harian"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE)));
         const laporanData = laporanSnapshot.docs.map(doc => {
             const data = doc.data() as LaporanHarian;
 

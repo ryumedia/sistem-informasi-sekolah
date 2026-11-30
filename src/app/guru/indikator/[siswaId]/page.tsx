@@ -17,8 +17,10 @@ import {
   doc,
   getDoc,
   serverTimestamp,
+  limit,
 } from "firebase/firestore";
 import { ArrowLeft, Loader2, Pencil, X } from "lucide-react";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 
 interface SubIndikator {
   id: string;
@@ -148,7 +150,7 @@ export default function DetailIndikatorSiswaPage() {
         setCabangRef(cabangInfo);
 
         // Semester (simpan juga nama untuk pencocokan toleran)
-        const snapSem = await getDocs(query(collection(db, "kpi_periode"), orderBy("createdAt", "desc")));
+        const snapSem = await getDocs(query(collection(db, "kpi_periode"), orderBy("createdAt", "desc"), limit(MASTER_MAX)));
         const sems = snapSem.docs.map(d => ({ id: d.id, ...(d.data() as Record<string, any>) }));
         setSemesterList(sems);
         const defSem = sems.find((s: any) => s.isDefault);
@@ -158,7 +160,7 @@ export default function DetailIndikatorSiswaPage() {
         setDefaultSemesterNama(defaultSemNama);
 
         // Indikator Groups untuk mapping nama grup
-        const snapGroups = await getDocs(collection(db, "indikator_groups"));
+        const snapGroups = await getDocs(query(collection(db, "indikator_groups"), limit(MASTER_MAX)));
         const groupMap = new Map<string, string>();
         const groupIdsForJenjang: string[] = [];
         snapGroups.forEach(d => {
@@ -176,7 +178,7 @@ export default function DetailIndikatorSiswaPage() {
         console.log("[Indikator] jenjangKelas:", jenjangKelas, "| matchedJenjangId:", matchedJenjangId, "| groups cocok:", groupIdsForJenjang.length, "dari", snapGroups.size);
 
         // Sub Indikators (semua diambil, difilter jenjang + semester di useEffect terpisah)
-        const snapSubIndikator = await getDocs(collection(db, "sub_indikators"));
+        const snapSubIndikator = await getDocs(query(collection(db, "sub_indikators"), limit(MASTER_MAX)));
         const subIndikators = snapSubIndikator.docs.map(d => {
           const data = d.data();
           // Fallback berbagai kemungkinan nama field ID group

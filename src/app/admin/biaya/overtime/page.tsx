@@ -14,7 +14,9 @@ import {
   deleteDoc,
   updateDoc,
   Timestamp,
+  limit,
 } from 'firebase/firestore';
+import { DEFAULT_PAGE_SIZE } from '@/lib/firestoreQuery';
 import { onAuthStateChanged } from 'firebase/auth';
 
 // --- INTERFACES ---
@@ -402,7 +404,9 @@ export default function OvertimePage() {
   // --- Data overtime realtime ---
   useEffect(() => {
     const unsubscribe = onSnapshot(
-      query(collection(db, 'overtime')),
+      // Dibatasi: dulu seluruh koleksi overtime diunduh ulang tiap perubahan,
+      // dan hook ini bergantung pada filter sehingga query lama terus berjalan.
+      query(collection(db, 'overtime'), limit(DEFAULT_PAGE_SIZE)),
       snapshot => {
         const items: OvertimeEntry[] = snapshot.docs.map(d => {
           const data = d.data();

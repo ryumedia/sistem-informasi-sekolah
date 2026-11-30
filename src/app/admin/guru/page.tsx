@@ -3,8 +3,9 @@
 import { useState, useEffect, useId } from "react";
 import { db, firebaseConfig, auth } from "@/lib/firebase";
 import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy, where } from "firebase/firestore";
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy, where, limit } from "firebase/firestore";
 import { initializeApp, deleteApp } from "firebase/app";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 import { getAuth, createUserWithEmailAndPassword, onAuthStateChanged } from "firebase/auth";
 import { Plus, X, Pencil, Trash2, Lock, Search, Eye, Upload } from "lucide-react";
 import Image from "next/image";
@@ -72,7 +73,7 @@ export default function DataGuruPage() {
   const fetchGuru = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, "guru"), orderBy("nama", "asc"));
+      const q = query(collection(db, "guru"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const querySnapshot = await getDocs(q);
       const data = querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })) as Guru[];
       setGuruList(data);
@@ -87,7 +88,7 @@ export default function DataGuruPage() {
     fetchGuru();
     const fetchCabang = async () => {
       try {
-        const q = query(collection(db, "cabang"), orderBy("nama", "asc"));
+        const q = query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const querySnapshot = await getDocs(q);
         setCabangList(querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
       } catch (error) {

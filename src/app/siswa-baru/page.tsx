@@ -2,10 +2,11 @@
 
 import { useState, useEffect } from 'react';
 import { db, storage } from '@/lib/firebase';
-import { collection, getDocs, addDoc, Timestamp, orderBy, query } from 'firebase/firestore';
+import { collection, getDocs, addDoc, Timestamp, orderBy, query, limit } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { Loader2 } from 'lucide-react';
 import Image from 'next/image';
+import { MASTER_MAX } from '@/lib/firestoreQuery';
 
 interface Option {
   id: string;
@@ -92,10 +93,10 @@ export default function PendaftaranSiswaBaruPage() {
     const fetchOptions = async () => {
       try {
         const [lokasiSnap, programSnap, usiaSnap, programFullSnap] = await Promise.all([
-          getDocs(query(collection(db, 'lokasi_pendaftaran'), orderBy('nama'))),
-          getDocs(query(collection(db, 'program_pendaftaran'), orderBy('nama'))),
-          getDocs(query(collection(db, 'kelompok_usia'), orderBy('usia'))),
-          getDocs(collection(db, 'program_full')),
+          getDocs(query(collection(db, 'lokasi_pendaftaran'), orderBy('nama'), limit(MASTER_MAX))),
+          getDocs(query(collection(db, 'program_pendaftaran'), orderBy('nama'), limit(MASTER_MAX))),
+          getDocs(query(collection(db, 'kelompok_usia'), orderBy('usia'), limit(MASTER_MAX))),
+          getDocs(query(collection(db, 'program_full'), limit(MASTER_MAX))),
         ]);
 
         setLokasiOptions(lokasiSnap.docs.map(doc => ({ id: doc.id, nama: doc.data().nama })));
@@ -130,8 +131,8 @@ export default function PendaftaranSiswaBaruPage() {
       setLoadingBiaya(true);
       try {
         const [cabangSnap, jenisBiayaSnap] = await Promise.all([
-          getDocs(collection(db, 'cabang')),
-          getDocs(collection(db, 'jenis_biaya')),
+          getDocs(query(collection(db, 'cabang'), limit(MASTER_MAX))),
+          getDocs(query(collection(db, 'jenis_biaya'), limit(MASTER_MAX))),
         ]);
 
         // Cocokkan nama lokasi yang dipilih dengan nama cabang

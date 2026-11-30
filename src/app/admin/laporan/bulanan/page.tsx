@@ -4,7 +4,8 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Edit, Trash2, Plus, Printer } from 'lucide-react';
 import { db, auth } from '@/lib/firebase';
-import { collection, getDocs, query, orderBy, doc, deleteDoc, where, getDoc } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, doc, deleteDoc, where, getDoc, limit } from 'firebase/firestore';
+import { DEFAULT_PAGE_SIZE } from '@/lib/firestoreQuery';
 import { onAuthStateChanged } from 'firebase/auth';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -98,13 +99,14 @@ export default function LaporanBulananPage() {
           // 2. Query Laporan
           let q;
           if (["Admin", "Direktur", "Yayasan"].includes(role)) {
-             q = query(collection(db, "laporan_bulanan"), orderBy("createdAt", "desc"));
+             q = query(collection(db, "laporan_bulanan"), orderBy("createdAt", "desc"), limit(DEFAULT_PAGE_SIZE));
           } else {
              // Filter by cabang
              q = query(
                 collection(db, "laporan_bulanan"), 
                 where("informasiDasar.cabang", "==", userCabang),
-                orderBy("createdAt", "desc")
+                orderBy("createdAt", "desc"),
+                limit(DEFAULT_PAGE_SIZE)
              );
           }
 

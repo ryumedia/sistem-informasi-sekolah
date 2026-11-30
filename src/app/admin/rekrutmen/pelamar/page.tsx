@@ -10,12 +10,14 @@ import {
   deleteDoc,
   doc,
   Timestamp,
+  limit,
 } from "firebase/firestore";
 import { Loader2, Eye, Trash2, Filter, Download, Search, X } from 'lucide-react';
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
 import Link from 'next/link';
 import * as XLSX from 'xlsx';
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
 
 function WhatsAppIcon({ className = "w-4 h-4" }: { className?: string }) {
   return (
@@ -56,7 +58,7 @@ export default function PelamarPage() {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const q = query(collection(db, "pelamar"), orderBy("tanggalMelamar", "desc"));
+        const q = query(collection(db, "pelamar"), orderBy("tanggalMelamar", "desc"), limit(DEFAULT_PAGE_SIZE));
         const snapshot = await getDocs(q);
         const list = snapshot.docs.map(doc => {
           const data = doc.data();
@@ -83,13 +85,13 @@ export default function PelamarPage() {
     const fetchFiltersData = async () => {
       try {
         // Fetch Programs
-        const programQuery = query(collection(db, "program_rekrutmen"), orderBy("nama", "asc"));
+        const programQuery = query(collection(db, "program_rekrutmen"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const programSnapshot = await getDocs(programQuery);
         const programs = programSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         setProgramList(programs);
 
         // Fetch Cabang
-        const cabangQuery = query(collection(db, "cabang"), orderBy("nama", "asc"));
+        const cabangQuery = query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const cabangSnapshot = await getDocs(cabangQuery);
         const cabangs = cabangSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         setCabangList(cabangs);

@@ -3,7 +3,9 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { db, auth } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, doc, updateDoc, where, deleteDoc, addDoc } from "firebase/firestore";
+import { collection, getDocs, query, orderBy, doc, updateDoc, where, deleteDoc, addDoc, limit } from "firebase/firestore";
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
+import { setBadgeCounts } from "@/lib/badgeCounts";
 import { onAuthStateChanged } from "firebase/auth";
 import { Eye, CheckCircle, XCircle, Filter, X, Pencil, Trash2, Save, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { isGuruRole, isRoleIn } from "@/lib/roles";
@@ -131,7 +133,7 @@ export default function PengajuanPage() {
   useEffect(() => {
     const fetchCabang = async () => {
       try {
-        const q = query(collection(db, "cabang"), orderBy("nama", "asc"));
+        const q = query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const querySnapshot = await getDocs(q);
         const data = querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
         setCabangList(data);
@@ -146,7 +148,7 @@ export default function PengajuanPage() {
   useEffect(() => {
     const fetchNomenklatur = async () => {
       try {
-        const q = query(collection(db, "nomenklatur_keuangan"), orderBy("nama", "asc"));
+        const q = query(collection(db, "nomenklatur_keuangan"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const querySnapshot = await getDocs(q);
         const data = querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
         setNomenklaturList(data);
@@ -171,7 +173,8 @@ export default function PengajuanPage() {
       const constraints = [
         where("tanggal", ">=", startDate),
         where("tanggal", "<=", endDate),
-        orderBy("tanggal", "desc")
+        orderBy("tanggal", "desc"),
+        limit(DEFAULT_PAGE_SIZE)
       ];
 
       if (isGuruRole(role) || role === 'Caregiver') {
@@ -189,6 +192,12 @@ export default function PengajuanPage() {
       })) as Pengajuan[];
 
       setDataList(data);
+      // Perbarui badge sidebar dari data yang sudah dimuat (tanpa query tambahan
+      // di layout admin yang dulu membaca ulang seluruh koleksi pengajuan).
+      // Catatan: hanya akurat untuk rentang tanggal yang sedang dibuka.
+      setBadgeCounts({
+        pengajuan: data.filter(item => item.status === "Menunggu KS" || item.status === "Menunggu Direktur").length,
+      });
     } catch (error) {
       console.error("Error fetching pengajuan:", error);
     } finally {

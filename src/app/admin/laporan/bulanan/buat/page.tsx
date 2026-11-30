@@ -5,8 +5,9 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Save, Calendar, CheckCircle2, Plus, Trash2, Upload, Briefcase, Users, Target, DollarSign, Lightbulb, BookOpen, Activity, Home } from 'lucide-react';
 import { db, auth, storage } from '@/lib/firebase';
-import { collection, query, where, getDocs, doc, getDoc, addDoc, updateDoc } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, getDoc, addDoc, updateDoc, limit } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { MASTER_MAX } from '@/lib/firestoreQuery';
 import React from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 
@@ -295,8 +296,8 @@ function FormContent() {
 
                 console.log("DEBUG: Mencari kelas untuk cabang:", cabangObj.nama);
 
-                const q = query(collection(db, "kelas"), where("cabang", "==", cabangObj.nama));
-                const qSiswa = query(collection(db, "siswa"), where("cabang", "==", cabangObj.nama));
+                const q = query(collection(db, "kelas"), where("cabang", "==", cabangObj.nama), limit(MASTER_MAX));
+                const qSiswa = query(collection(db, "siswa"), where("cabang", "==", cabangObj.nama), limit(MASTER_MAX));
 
                 const [querySnapshot, siswaSnapshot] = await Promise.all([
                     getDocs(q),

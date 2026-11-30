@@ -17,8 +17,10 @@ import {
   doc,
   getDoc,
   serverTimestamp,
+  limit,
 } from "firebase/firestore";
 import { ArrowLeft, Loader2, Pencil, X } from "lucide-react";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 
 interface SubTrilogi {
   id: string;
@@ -99,7 +101,7 @@ export default function DetailTrilogiSiswaPage() {
         setUsiaSiswa(usiaNama);
 
         // Semester
-        const snapSem = await getDocs(query(collection(db, "kpi_periode"), orderBy("createdAt", "desc")));
+        const snapSem = await getDocs(query(collection(db, "kpi_periode"), orderBy("createdAt", "desc"), limit(MASTER_MAX)));
         const sems = snapSem.docs.map(d => ({ id: d.id, ...d.data() }));
         setSemesterList(sems);
         const defSem = sems.find((s: any) => s.isDefault);
@@ -134,14 +136,14 @@ export default function DetailTrilogiSiswaPage() {
         setCabangRef(cabangInfo);
 
         // Trilogi Groups untuk mapping nama grup
-        const snapGroups = await getDocs(collection(db, "trilogi_groups"));
+        const snapGroups = await getDocs(query(collection(db, "trilogi_groups"), limit(MASTER_MAX)));
         const groupMap = new Map<string, string>();
         snapGroups.forEach(d => {
           groupMap.set(d.id, d.data().nama);
         });
 
         // Sub Trilogi (semua diambil, difilter jenjang + semester di useEffect terpisah)
-        const snapSubTrilogi = await getDocs(collection(db, "sub_trilogi"));
+        const snapSubTrilogi = await getDocs(query(collection(db, "sub_trilogi"), limit(MASTER_MAX)));
         const subTrilogis = snapSubTrilogi.docs
           .map(d => {
             const data = d.data();

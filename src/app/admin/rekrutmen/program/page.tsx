@@ -12,11 +12,13 @@ import {
   deleteDoc,
   doc,
   Timestamp,
+  limit,
 } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
 import { Plus, Pencil, Trash2, X, Loader2, ClipboardList, Image as ImageIcon } from 'lucide-react';
 import { format } from 'date-fns';
 import Link from 'next/link';
+import { MASTER_MAX, DEFAULT_PAGE_SIZE } from '@/lib/firestoreQuery';
 import Image from 'next/image';
 
 // --- INTERFACES ---
@@ -52,7 +54,7 @@ export default function ProgramRekrutmenPage() {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const q = query(collection(db, "rekrutmen_program"), orderBy("tanggalMulai", "desc"));
+        const q = query(collection(db, "rekrutmen_program"), orderBy("tanggalMulai", "desc"), limit(DEFAULT_PAGE_SIZE));
         const snapshot = await getDocs(q);
         const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as ProgramRekrutmen));
         setProgramList(list);

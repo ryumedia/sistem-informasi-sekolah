@@ -4,8 +4,9 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import { collection, query, where, getDocs, orderBy, limit } from "firebase/firestore";
 import { ArrowLeft, Loader2, Eye, X, BookOpen, Calendar } from "lucide-react";
+import { DEFAULT_PAGE_SIZE } from "@/lib/firestoreQuery";
 import { fetchKelasGuru } from "@/lib/kelasGuru";
 
 export default function RPPHGuruPage() {
@@ -66,7 +67,8 @@ export default function RPPHGuruPage() {
           // 3. Ambil RPPH yang jenjang kelasnya cocok dengan daftar jenjang yang diajar guru
           const qRpph = query(
             collection(db, "rpph"),
-            where("jenjangKelas", "in", jenjangKelasGuru)
+            where("jenjangKelas", "in", jenjangKelasGuru),
+            limit(DEFAULT_PAGE_SIZE)
           );
 
           const rpphSnap = await getDocs(qRpph);

@@ -4,7 +4,8 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
-import { collection, query, where, getDocs, orderBy } from "firebase/firestore";
+import { collection, query, where, getDocs, orderBy, limit } from "firebase/firestore";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 import { ArrowLeft, Loader2, Triangle } from "lucide-react";
 
 export default function SiswaTrilogiPage() {
@@ -52,7 +53,7 @@ export default function SiswaTrilogiPage() {
     const fetchMaster = async () => {
       try {
         // Fetch Semester
-        const qSem = query(collection(db, "kpi_periode"), orderBy("createdAt", "desc"));
+        const qSem = query(collection(db, "kpi_periode"), orderBy("createdAt", "desc"), limit(MASTER_MAX));
         const snapSem = await getDocs(qSem);
         const sems = snapSem.docs.map(d => ({ id: d.id, ...d.data() }));
         setSemesterList(sems);
@@ -78,7 +79,7 @@ export default function SiswaTrilogiPage() {
         }
 
         // Fetch Sub Trilogi untuk Info Habit
-        const qSub = query(collection(db, "sub_trilogi"));
+        const qSub = query(collection(db, "sub_trilogi"), limit(MASTER_MAX));
         const snapSub = await getDocs(qSub);
         const subMap: Record<string, string> = {};
         snapSub.forEach(d => {

@@ -13,7 +13,9 @@ import {
   updateDoc,
   serverTimestamp,
   Timestamp,
+  limit,
 } from "firebase/firestore";
+import { DEFAULT_PAGE_SIZE } from "@/lib/firestoreQuery";
 import {
   ref,
   uploadBytes,
@@ -66,7 +68,8 @@ export default function DokumenPage() {
     try {
       const q = query(
         collection(db, "dokumen_sekolah"),
-        orderBy("createdAt", "desc")
+        orderBy("createdAt", "desc"),
+        limit(DEFAULT_PAGE_SIZE)
       );
       const snapshot = await getDocs(q);
       const data = snapshot.docs.map((doc) => ({

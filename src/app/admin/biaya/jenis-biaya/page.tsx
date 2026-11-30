@@ -12,7 +12,9 @@ import {
   deleteDoc,
   doc,
   where,
+  limit,
 } from "firebase/firestore";
+import { MASTER_MAX } from '@/lib/firestoreQuery';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Plus, Pencil, Trash2, X, Loader2 } from 'lucide-react';
 
@@ -114,9 +116,9 @@ export default function JenisBiayaPage() {
       setLoading(true);
       try {
         const [cabangSnap, kelasSnap, jenisBiayaSnap] = await Promise.all([
-          getDocs(query(collection(db, "cabang"), orderBy("nama", "asc"))),
-          getDocs(query(collection(db, "kelas"), orderBy("namaKelas", "asc"))),
-          getDocs(query(collection(db, "jenis_biaya"), orderBy("nama", "asc")))
+          getDocs(query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX))),
+          getDocs(query(collection(db, "kelas"), orderBy("namaKelas", "asc"), limit(MASTER_MAX))),
+          getDocs(query(collection(db, "jenis_biaya"), orderBy("nama", "asc"), limit(MASTER_MAX)))
         ]);
 
         const cabangData = cabangSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Cabang));

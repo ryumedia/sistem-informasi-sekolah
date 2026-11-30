@@ -3,8 +3,9 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { db, auth } from "@/lib/firebase";
-import { collection, query, orderBy, getDocs, where } from "firebase/firestore";
+import { collection, query, orderBy, getDocs, where, limit } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
+import { DEFAULT_PAGE_SIZE } from "@/lib/firestoreQuery";
 import { ArrowLeft, FileText, Eye, X, Loader2, Shield, Search } from "lucide-react";
 
 interface Dokumen {
@@ -69,7 +70,7 @@ export default function GuruDokumenPage() {
 
     const fetchDokumen = async () => {
       try {
-        const q = query(collection(db, "dokumen_sekolah"), orderBy("createdAt", "desc"));
+        const q = query(collection(db, "dokumen_sekolah"), orderBy("createdAt", "desc"), limit(DEFAULT_PAGE_SIZE));
         const snapshot = await getDocs(q);
         const data = snapshot.docs.map((doc) => ({
           id: doc.id,

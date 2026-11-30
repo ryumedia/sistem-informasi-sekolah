@@ -11,8 +11,10 @@ import {
   doc,
   query,
   orderBy,
+  limit,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 import { Plus, Pencil, Trash2, X, Loader2, ListPlus } from "lucide-react";
 
 interface IndikatorGroup {
@@ -44,7 +46,7 @@ export default function IndikatorPage() {
 
   const fetchJenjang = async () => {
     try {
-      const q = query(collection(db, "jenjang_kelas"), orderBy("nama", "asc"));
+      const q = query(collection(db, "jenjang_kelas"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const querySnapshot = await getDocs(q);
       const items: Jenjang[] = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Jenjang));
       setJenjangList(items);
@@ -59,7 +61,7 @@ export default function IndikatorPage() {
   const fetchGroups = async () => {
     setLoadingGroups(true);
     try {
-      const q = query(collection(db, "indikator_groups"), orderBy("nama", "asc"));
+      const q = query(collection(db, "indikator_groups"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const querySnapshot = await getDocs(q);
       const items: IndikatorGroup[] = [];
       querySnapshot.forEach((doc) => {

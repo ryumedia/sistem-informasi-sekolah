@@ -14,7 +14,9 @@ import {
   where,
   orderBy,
   serverTimestamp,
+  limit,
 } from "firebase/firestore";
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
 import { Plus, Pencil, Trash2, X, Save, Filter } from "lucide-react";
 import { isGuruRole } from "@/lib/roles";
 
@@ -143,7 +145,7 @@ export default function NilaiIndikatorPage() {
     const fetchInitialData = async () => {
       try {
         // 1. Fetch Data Nilai (Tabel Utama)
-        const qNilai = query(collection(db, "nilai_indikator"), orderBy("tanggal", "desc"));
+        const qNilai = query(collection(db, "nilai_indikator"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
         const snapNilai = await getDocs(qNilai);
         const nilaiData = snapNilai.docs.map((d) => ({ id: d.id, ...d.data() })) as NilaiIndikator[];
         setDataList(nilaiData);
@@ -162,11 +164,11 @@ export default function NilaiIndikatorPage() {
         if (defaultSem) setFilterSemester(defaultSem.id);
 
         // 4. Fetch Master Indikator
-        const snapIndikator = await getDocs(collection(db, "indikator_groups"));
+        const snapIndikator = await getDocs(query(collection(db, "indikator_groups"), limit(MASTER_MAX)));
         setIndikatorList(snapIndikator.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Indikator[]);
 
         // Fetch All Sub Indikators for Map (to show kode in table)
-        const snapSubAll = await getDocs(collection(db, "sub_indikators"));
+        const snapSubAll = await getDocs(query(collection(db, "sub_indikators"), limit(MASTER_MAX)));
         const subMap: Record<string, string> = {};
         const allSubs: SubIndikator[] = [];
         snapSubAll.forEach((doc) => {
@@ -444,7 +446,7 @@ export default function NilaiIndikatorPage() {
       }
       closeModal();
       // Refresh Data Table
-      const qNilai = query(collection(db, "nilai_indikator"), orderBy("tanggal", "desc"));
+      const qNilai = query(collection(db, "nilai_indikator"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
       const snapNilai = await getDocs(qNilai);
       setDataList(snapNilai.docs.map((d) => ({ id: d.id, ...d.data() })) as NilaiIndikator[]);
     } catch (error) {

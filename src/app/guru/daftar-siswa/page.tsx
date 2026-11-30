@@ -4,8 +4,9 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
-import { collection, query, where, getDocs, orderBy } from "firebase/firestore";
+import { collection, query, where, getDocs, orderBy, limit } from "firebase/firestore";
 import { ArrowLeft, Loader2, User, Users, ChevronRight } from "lucide-react";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 import { fetchKelasGuru } from "@/lib/kelasGuru";
 
 export default function DaftarSiswaGuruPage() {
@@ -60,7 +61,8 @@ export default function DaftarSiswaGuruPage() {
           const qSiswa = query(
             collection(db, "siswa"),
             where("cabang", "==", guruData.cabang),
-            where("kelas", "in", classes)
+            where("kelas", "in", classes),
+            limit(MASTER_MAX)
           );
           const siswaSnap = await getDocs(qSiswa);
           const list = siswaSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));

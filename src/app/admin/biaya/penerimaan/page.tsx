@@ -6,6 +6,7 @@ import {
   collection,
   query,
   orderBy,
+  limit,
   addDoc,
   getDocs,
   onSnapshot,
@@ -18,6 +19,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { Loader2, PlusCircle, X, RefreshCw, Download } from 'lucide-react';
 import { format } from 'date-fns';
 import * as XLSX from 'xlsx';
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
 
 // --- INTERFACES ---
 interface Pembayaran {
@@ -133,7 +135,14 @@ export default function PenerimaanPage() {
     // Gunakan real-time listener agar perubahan status dari webhook Midtrans
     // langsung tampil tanpa perlu reload halaman.
     const unsubscribe = onSnapshot(
-      query(collection(db, "pembayaran"), orderBy("tanggalBayar", "desc")),
+      // Listener ini dulu membaca SELURUH koleksi pembayaran dan setiap kali
+      // dijalankan ia juga mengunduh ulang seluruh `siswa` + `tagihan_siswa`.
+      // Sekarang: pembayaran dibatasi & data pendukung hanya diambil sekali.
+      query(
+        collection(db, "pembayaran"),
+        orderBy("tanggalBayar", "desc"),
+        limit(DEFAULT_PAGE_SIZE)
+      ),
       async (pembayaranSnap) => {
         try {
           // Cek transaksi pending: minta backend sinkronkan dengan Midtrans
@@ -152,10 +161,10 @@ export default function PenerimaanPage() {
           }
 
           const [siswaSnap, tagihanSnap, cabangSnap, nomenklaturSnap] = await Promise.all([
-            getDocs(collection(db, "siswa")),
-            getDocs(collection(db, "tagihan_siswa")),
-            getDocs(query(collection(db, "cabang"), orderBy("nama", "asc"))),
-            getDocs(query(collection(db, "nomenklatur_keuangan"), where("kategori", "==", "Pemasukan"), orderBy("nama", "asc"))),
+            getDocs(query(collection(db, "siswa"), limit(MASTER_MAX))),
+            getDocs(query(collection(db, "tagihan_siswa"), limit(MASTER_MAX))),
+            getDocs(query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX))),
+            getDocs(query(collection(db, "nomenklatur_keuangan"), where("kategori", "==", "Pemasukan"), orderBy("nama", "asc"), limit(MASTER_MAX))),
           ]);
 
           // Create maps for quick lookups to avoid N+1 query problem

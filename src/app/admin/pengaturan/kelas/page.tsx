@@ -3,8 +3,9 @@
 
 import { useState, useEffect } from "react";
 import { db } from "@/lib/firebase";
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy, where, serverTimestamp } from "firebase/firestore";
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy, where, serverTimestamp, limit } from "firebase/firestore";
 import { Plus, X, Pencil, Trash2, Loader2, Save } from "lucide-react";
+import { MASTER_MAX } from "@/lib/firestoreQuery";
 
 interface Kelas {
   id: string;
@@ -65,7 +66,7 @@ export default function PengaturanKelasPage() {
     setLoading(true);
     try {
       // Fetch Kelas
-      const kelasQuery = query(collection(db, "kelas"), orderBy("namaKelas", "asc"));
+      const kelasQuery = query(collection(db, "kelas"), orderBy("namaKelas", "asc"), limit(MASTER_MAX));
       const kelasSnapshot = await getDocs(kelasQuery);
       const kelasData = kelasSnapshot.docs.map((doc) => ({
         id: doc.id,
@@ -74,7 +75,7 @@ export default function PengaturanKelasPage() {
       setKelasList(kelasData);
 
       // Fetch Guru
-      const guruQuery = query(collection(db, "guru"), where("role", "in", ["Guru", "Caregiver"]), orderBy("nama", "asc"));
+      const guruQuery = query(collection(db, "guru"), where("role", "in", ["Guru", "Caregiver"]), orderBy("nama", "asc"), limit(MASTER_MAX));
       const guruSnapshot = await getDocs(guruQuery);
       const guruData = guruSnapshot.docs.map((doc) => ({
         id: doc.id,
@@ -84,7 +85,7 @@ export default function PengaturanKelasPage() {
       setGuruList(guruData);
 
       // Fetch Asisten Guru
-      const asistenQuery = query(collection(db, "guru"), where("role", "==", "Asisten Guru"), orderBy("nama", "asc"));
+      const asistenQuery = query(collection(db, "guru"), where("role", "==", "Asisten Guru"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const asistenSnapshot = await getDocs(asistenQuery);
       const asistenData = asistenSnapshot.docs.map((doc) => ({
         id: doc.id,
@@ -94,13 +95,13 @@ export default function PengaturanKelasPage() {
       setAsistenList(asistenData);
 
       // Fetch Cabang
-      const cabangQuery = query(collection(db, "cabang"), orderBy("nama", "asc"));
+      const cabangQuery = query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const cabangSnapshot = await getDocs(cabangQuery);
       const cabangData = cabangSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
       setCabangList(cabangData);
 
       // Fetch Jenjang Kelas
-      const jenjangKelasQuery = query(collection(db, "jenjang_kelas"), orderBy("nama", "asc"));
+      const jenjangKelasQuery = query(collection(db, "jenjang_kelas"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const jenjangKelasSnapshot = await getDocs(jenjangKelasQuery);
       const jenjangKelasData = jenjangKelasSnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })) as JenjangKelas[];
       setJenjangKelasList(jenjangKelasData);

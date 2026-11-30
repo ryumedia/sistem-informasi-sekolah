@@ -7,9 +7,10 @@ import Image from "next/image";
 import { auth, db } from "@/lib/firebase";
 import { UserProvider } from "@/contexts/UserContext";
 import { onAuthStateChanged } from "firebase/auth";
-import { collection, query, where, getDocs, onSnapshot } from "firebase/firestore";
+import { collection, query, where, getDocs } from "firebase/firestore";
 import { ChevronDown, ChevronRight, ArrowLeft, Menu, X, Loader2 } from "lucide-react";
 import { normalizeRole } from "@/lib/roles";
+import { readBadgeCounts, subscribeBadgeCounts } from "@/lib/badgeCounts";
 
 // "Asisten Guru" memiliki akses yang sama dengan "Guru" di Panel Admin
 const hasRoleAccess = (allowedRoles: string[] | undefined, role: string) =>
@@ -100,29 +101,19 @@ export default function AdminLayout({
     }
   }, [pathname, router, userData, isAuthDataLoaded]);
 
-  // Realtime Listener untuk Badge Notifikasi
+  // Badge notifikasi sidebar.
+  // Catatan: dulu di sini ada 2 `onSnapshot` ke SELURUH koleksi `pengajuan`.
+  // Listener itu membaca ulang semua dokumen setiap ada perubahan dan berjalan
+  // di setiap halaman admin -> sangat boros kuota (penyebab "Quota exceeded").
+  // Sekarang angka badge hanya dibaca dari store lokal yang diisi halaman
+  // Pengajuan/Realisasi setelah datanya sendiri dimuat.
   useEffect(() => {
-    // 1. Hitung Pengajuan Belum Approve (Menunggu KS / Direktur)
-    const qPengajuan = query(collection(db, "pengajuan"), where("status", "in", ["Menunggu KS", "Menunggu Direktur"]));
-    const unsubPengajuan = onSnapshot(qPengajuan, (snap) => {
-      setPengajuanCount(snap.size);
-    });
-
-    // 2. Hitung Anggaran Belum Terealisasi (Status Disetujui)
-    const qRealisasi = query(collection(db, "pengajuan"), where("status", "==", "Disetujui"));
-    const unsubRealisasi = onSnapshot(qRealisasi, (snap) => {
-      // Filter hanya yang belum memiliki data realisasi (field realisasi kosong/0)
-      const belumRealisasi = snap.docs.filter(doc => {
-        const data = doc.data();
-        return !data.realisasi;
-      }).length;
-      setRealisasiCount(belumRealisasi);
-    });
-
-    return () => {
-      unsubPengajuan();
-      unsubRealisasi();
+    const apply = (counts: { pengajuan: number; realisasi: number }) => {
+      setPengajuanCount(counts.pengajuan);
+      setRealisasiCount(counts.realisasi);
     };
+    apply(readBadgeCounts());
+    return subscribeBadgeCounts(apply);
   }, []);
 
   const toggleMenu = (name: string) => {

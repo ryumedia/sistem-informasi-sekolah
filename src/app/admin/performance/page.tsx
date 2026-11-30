@@ -3,10 +3,11 @@
 
 import { useState, useEffect, useRef } from "react";
 import { db, auth } from "@/lib/firebase";
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy, where } from "firebase/firestore";
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, query, orderBy, where, limit } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import { Plus, X, Pencil, Trash2, Search, ListChecks } from "lucide-react";
 import { isGuruRole } from "@/lib/roles";
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
 
 interface KeyResult {
   id: string;
@@ -104,7 +105,7 @@ export default function PerformancePage() {
     setLoading(true);
     try {
       // Fetch KPI
-      const qKpi = query(collection(db, "kpi_guru"), orderBy("createdAt", "desc"));
+      const qKpi = query(collection(db, "kpi_guru"), orderBy("createdAt", "desc"), limit(DEFAULT_PAGE_SIZE));
       const kpiSnap = await getDocs(qKpi);
       const kpiData = kpiSnap.docs.map(doc => {
         const data = doc.data();
@@ -125,7 +126,7 @@ export default function PerformancePage() {
       setKpiList(kpiData);
 
       // Fetch Guru & Caregiver
-      const qGuru = query(collection(db, "guru"), orderBy("nama", "asc"));
+      const qGuru = query(collection(db, "guru"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const guruSnap = await getDocs(qGuru);
       const guruData = guruSnap.docs.map(doc => ({
         id: doc.id,
@@ -134,7 +135,7 @@ export default function PerformancePage() {
         role: doc.data().role
       })) as Guru[];
 
-      const qCaregiver = query(collection(db, "caregivers"), orderBy("nama", "asc"));
+      const qCaregiver = query(collection(db, "caregivers"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const caregiverSnap = await getDocs(qCaregiver);
       const caregiverData = caregiverSnap.docs.map(doc => ({
         id: doc.id,
@@ -147,13 +148,13 @@ export default function PerformancePage() {
       setGuruList(combinedList);
 
       // Fetch Cabang
-      const qCabang = query(collection(db, "cabang"), orderBy("nama", "asc"));
+      const qCabang = query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX));
       const cabangSnap = await getDocs(qCabang);
       const cabangData = cabangSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setCabangList(cabangData);
 
       // Fetch Periode
-      const qPeriode = query(collection(db, "kpi_periode"), orderBy("namaPeriode", "asc"));
+      const qPeriode = query(collection(db, "kpi_periode"), orderBy("namaPeriode", "asc"), limit(MASTER_MAX));
       const periodeSnap = await getDocs(qPeriode);
       const periodeData = periodeSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })) as PeriodeKPI[];
       setPeriodeList(periodeData);

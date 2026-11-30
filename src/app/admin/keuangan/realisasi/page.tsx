@@ -3,8 +3,10 @@
 
 import { useState, useEffect } from "react";
 import { db, auth } from "@/lib/firebase";
-import { collection, getDocs, query, orderBy, where, doc, updateDoc, addDoc } from "firebase/firestore";
+import { collection, getDocs, query, orderBy, where, doc, updateDoc, addDoc, limit } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
+import { setBadgeCounts } from "@/lib/badgeCounts";
 import { FileText, Filter, X, Save, Eye, Wallet, TrendingUp, TrendingDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { isGuruRole, isRoleIn } from "@/lib/roles";
 
@@ -63,7 +65,7 @@ export default function RealisasiPage() {
   useEffect(() => {
     const fetchCabang = async () => {
       try {
-        const q = query(collection(db, "cabang"), orderBy("nama", "asc"));
+        const q = query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const querySnapshot = await getDocs(q);
         const data = querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
         setCabangList(data);
@@ -77,7 +79,7 @@ export default function RealisasiPage() {
   useEffect(() => {
     const fetchNomenklatur = async () => {
       try {
-        const q = query(collection(db, "nomenklatur_keuangan"), orderBy("nama", "asc"));
+        const q = query(collection(db, "nomenklatur_keuangan"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const querySnapshot = await getDocs(q);
         const data = querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
         setNomenklaturList(data);
@@ -151,7 +153,7 @@ export default function RealisasiPage() {
          constraints.push(where("cabang", "==", currentUser.cabang));
       }
 
-      const q = query(pengajuanCollection, ...constraints);
+      const q = query(pengajuanCollection, ...constraints, limit(DEFAULT_PAGE_SIZE));
       const querySnapshot = await getDocs(q);
       const data = querySnapshot.docs.map((doc) => ({
         id: doc.id,
@@ -162,6 +164,10 @@ export default function RealisasiPage() {
       data.sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
       
       setDataList(data);
+      // Badge sidebar: jumlah anggaran disetujui yang belum dilaporkan realisasinya.
+      setBadgeCounts({
+        realisasi: data.filter(item => !item.realisasi).length,
+      });
     } catch (error) {
       console.error("Error fetching realisasi:", error);
     } finally {

@@ -12,7 +12,9 @@ import {
   orderBy,
   where,
   Timestamp,
+  limit,
 } from "firebase/firestore";
+import { MASTER_MAX } from '@/lib/firestoreQuery';
 import { db } from "@/lib/firebase";
 import {
   Plus,
@@ -148,11 +150,11 @@ export default function RPPHPage() {
 
       // --- Fetch Indikator dengan Jenjang (Corrected Logic) ---
       // 1. Ambil semua Indikator Group untuk mendapatkan mapping jenjang
-      const groupSnap = await getDocs(collection(db, "indikator_groups"));
+      const groupSnap = await getDocs(query(collection(db, "indikator_groups"), limit(MASTER_MAX)));
       const groupJenjangMap = new Map(groupSnap.docs.map(doc => [doc.id, doc.data().jenjang]));
 
       // 2. Ambil semua Sub Indikator
-      const subIndikatorSnap = await getDocs(collection(db, "sub_indikators"));
+      const subIndikatorSnap = await getDocs(query(collection(db, "sub_indikators"), limit(MASTER_MAX)));
 
       // 3. Gabungkan data: tambahkan properti 'jenjang' ke setiap sub-indikator
       const indikatorData = subIndikatorSnap.docs.map((d) => {
@@ -168,7 +170,7 @@ export default function RPPHPage() {
       setIndikatorList(indikatorData);
 
       // Trilogi (Sub)
-      const trilogiSnap = await getDocs(collection(db, "sub_trilogi"));
+      const trilogiSnap = await getDocs(query(collection(db, "sub_trilogi"), limit(MASTER_MAX)));
       const trilogiData = trilogiSnap.docs.map((d) => ({ id: d.id, ...d.data() } as DataMaster));
       trilogiData.sort((a, b) =>
         (a.habit || "").localeCompare(b.habit || "", undefined, { numeric: true })

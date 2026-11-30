@@ -3,10 +3,11 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { db, auth } from "@/lib/firebase";
-import { collection, getDocs, deleteDoc, doc, query, orderBy, addDoc, serverTimestamp, updateDoc, where } from "firebase/firestore";
+import { collection, getDocs, deleteDoc, doc, query, orderBy, addDoc, serverTimestamp, updateDoc, where, limit } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import { Edit, Trash2, CalendarClock, Plus, Loader2, X, Save, Filter } from "lucide-react";
 import { isGuruRole } from "@/lib/roles";
+import { DEFAULT_PAGE_SIZE } from "@/lib/firestoreQuery";
 
 export default function JadwalPage() {
   const [dataJadwal, setDataJadwal] = useState<any[]>([]);
@@ -50,9 +51,9 @@ export default function JadwalPage() {
       // Mengambil data jadwal, diurutkan berdasarkan createdAt jika ada, atau default
       let q;
       try {
-          q = query(collection(db, "jadwal"), orderBy("createdAt", "desc"));
+          q = query(collection(db, "jadwal"), orderBy("createdAt", "desc"), limit(DEFAULT_PAGE_SIZE));
       } catch (e) {
-          q = collection(db, "jadwal");
+          q = query(collection(db, "jadwal"), limit(DEFAULT_PAGE_SIZE));
       }
       
       const querySnapshot = await getDocs(q);

@@ -2,10 +2,11 @@
 
 import { useState, useEffect } from "react";
 import { db, auth } from "@/lib/firebase";
-import { collection, getDocs, deleteDoc, doc, query, orderBy, addDoc, serverTimestamp, updateDoc, where } from "firebase/firestore";
+import { collection, getDocs, deleteDoc, doc, query, orderBy, addDoc, serverTimestamp, updateDoc, where, limit } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import { Edit, Trash2, Plus, Loader2, X, Save, Filter, Link as LinkIcon } from "lucide-react";
 import { isGuruRole } from "@/lib/roles";
+import { DEFAULT_PAGE_SIZE } from "@/lib/firestoreQuery";
 
 export default function PengumumanPage() {
   const [dataPengumuman, setDataPengumuman] = useState<any[]>([]);
@@ -30,9 +31,9 @@ export default function PengumumanPage() {
     try {
       let q;
       try {
-          q = query(collection(db, "pengumuman"), orderBy("createdAt", "desc"));
+          q = query(collection(db, "pengumuman"), orderBy("createdAt", "desc"), limit(DEFAULT_PAGE_SIZE));
       } catch (e) {
-          q = collection(db, "pengumuman");
+          q = query(collection(db, "pengumuman"), limit(DEFAULT_PAGE_SIZE));
       }
       
       const querySnapshot = await getDocs(q);

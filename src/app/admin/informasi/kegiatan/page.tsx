@@ -2,10 +2,11 @@
 
 import { useState, useEffect } from "react";
 import { db, auth } from "@/lib/firebase";
-import { collection, getDocs, deleteDoc, doc, query, orderBy, addDoc, serverTimestamp, updateDoc, where, Timestamp } from "firebase/firestore";
+import { collection, getDocs, deleteDoc, doc, query, orderBy, addDoc, serverTimestamp, updateDoc, where, Timestamp, limit } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import { Edit, Trash2, Plus, Loader2, X, Save, Filter, Eye } from "lucide-react";
 import { isGuruRole } from "@/lib/roles";
+import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
 
 export default function KegiatanPage() {
   const [dataKegiatan, setDataKegiatan] = useState<any[]>([]);
@@ -47,7 +48,7 @@ export default function KegiatanPage() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const q = query(collection(db, "kegiatan"), orderBy("createdAt", "desc"));
+      const q = query(collection(db, "kegiatan"), orderBy("createdAt", "desc"), limit(DEFAULT_PAGE_SIZE));
       const querySnapshot = await getDocs(q);
       const items = querySnapshot.docs.map((doc) => ({
         id: doc.id,
@@ -73,7 +74,7 @@ export default function KegiatanPage() {
     fetchData();
     const fetchCabang = async () => {
         try {
-            const q = query(collection(db, "cabang"), orderBy("nama", "asc"));
+            const q = query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX));
             const snap = await getDocs(q);
             setCabangList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         } catch (e) {
@@ -82,7 +83,7 @@ export default function KegiatanPage() {
     }
     const fetchKelas = async () => {
       try {
-        const q = query(collection(db, "kelas"), orderBy("namaKelas", "asc"));
+        const q = query(collection(db, "kelas"), orderBy("namaKelas", "asc"), limit(MASTER_MAX));
         const querySnapshot = await getDocs(q);
         setKelasList(querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
       } catch (error) {
