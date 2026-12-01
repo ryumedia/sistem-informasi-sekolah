@@ -4,9 +4,23 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
-import { collection, query, where, getDocs, orderBy, limit } from "firebase/firestore";
+import { collection, query, where, getDocs, orderBy, documentId, limit } from "firebase/firestore";
 import { MASTER_MAX } from "@/lib/firestoreQuery";
-import { ArrowLeft, Loader2, Target } from "lucide-react";
+import { ArrowLeft, Loader2, Target, Info } from "lucide-react";
+
+interface BarisIndikator {
+  id: string;
+  tahapIndikatorId?: string;
+  /** ID sub indikator; dipakai untuk mengambil keterangan dari sub_indikators. */
+  subIndikatorId?: string;
+  namaIndikator: string;
+  namaSubIndikator?: string;
+  nilai: number;
+  keterangan: string[];
+  /** Catatan guru dari field `catatan` di koleksi nilai_indikator (opsional). */
+  catatan?: string;
+  [key: string]: unknown;
+}
 
 export default function SiswaIndikatorPage() {
   const router = useRouter();
@@ -16,8 +30,10 @@ export default function SiswaIndikatorPage() {
   const [semesterList, setSemesterList] = useState<any[]>([]);
   const [selectedSemester, setSelectedSemester] = useState("");
   
-  const [nilaiList, setNilaiList] = useState<any[]>([]);
+  const [nilaiList, setNilaiList] = useState<BarisIndikator[]>([]);
   const [kriteriaMap, setKriteriaMap] = useState<Record<number, string>>({});
+  // Item yang keterangannya sedang ditampilkan di pop-up
+  const [keteranganItem, setKeteranganItem] = useState<BarisIndikator | null>(null);
   const [loadingData, setLoadingData] = useState(false);
 
   // 1. Auth & User Data
@@ -99,14 +115,42 @@ export default function SiswaIndikatorPage() {
         
         const rawNilai = snapNilai.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
+        // Ambil keterangan dari sub_indikators untuk setiap baris nilai.
+        const subIds = new Set<string>();
+        rawNilai.forEach((d: any) => {
+          if (d.subIndikatorId) subIds.add(d.subIndikatorId);
+        });
+        const keteranganMap = new Map<string, string[]>();
+        const ids = Array.from(subIds);
+        // Batasan query 'in' Firestore = 10 nilai -> pecah per 10
+        for (let i = 0; i < ids.length; i += 10) {
+          const chunk = ids.slice(i, i + 10);
+          const qSub = query(collection(db, "sub_indikators"), where(documentId(), "in", chunk));
+          const snapSub = await getDocs(qSub);
+          snapSub.forEach(sd => {
+            const data = sd.data();
+            keteranganMap.set(
+              sd.id,
+              Array.isArray(data.keterangan) ? data.keterangan : []
+            );
+          });
+        }
+
+        const withKeterangan: BarisIndikator[] = rawNilai.map((d: any) => ({
+          ...d,
+          keterangan: d.subIndikatorId ? (keteranganMap.get(d.subIndikatorId) || []) : [],
+          // Catatan yang diisi guru di halaman guru/indikator/[siswaId]
+          catatan: typeof d.catatan === "string" ? d.catatan : "",
+        }));
+
         // Urutkan berdasarkan Nama Indikator, lalu Sub Indikator
-        rawNilai.sort((a: any, b: any) => {
+        withKeterangan.sort((a, b) => {
             if (a.namaIndikator < b.namaIndikator) return -1;
             if (a.namaIndikator > b.namaIndikator) return 1;
             return (a.namaSubIndikator || "").localeCompare(b.namaSubIndikator || "");
         });
 
-        setNilaiList(rawNilai);
+        setNilaiList(withKeterangan);
       } catch (e) {
         console.error("Error fetching nilai:", e);
       } finally {
@@ -116,6 +160,16 @@ export default function SiswaIndikatorPage() {
 
     fetchNilai();
   }, [userData, selectedSemester]);
+
+  // Tutup pop-up keterangan dengan tombol Esc
+  useEffect(() => {
+    if (!keteranganItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKeteranganItem(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keteranganItem]);
 
   if (loading) return <div className="min-h-screen flex items-center justify-center bg-gray-50"><Loader2 className="w-8 h-8 animate-spin text-[#581c87]" /></div>;
 
@@ -161,6 +215,10 @@ export default function SiswaIndikatorPage() {
                     {nilaiList.map((item, index) => {
                         // Tampilkan Header Indikator jika berbeda dengan item sebelumnya
                         const showHeader = index === 0 || nilaiList[index - 1].namaIndikator !== item.namaIndikator;
+                        const daftarKeterangan: string[] = Array.isArray(item.keterangan)
+                            ? item.keterangan.filter((k: string) => (k || "").trim().length > 0)
+                            : [];
+                        const adaKeterangan = daftarKeterangan.length > 0;
                         return (
                             <div key={item.id}>
                                 {showHeader && (
@@ -169,9 +227,25 @@ export default function SiswaIndikatorPage() {
                                     </h3>
                                 )}
                                 <div className="bg-white border border-gray-100 rounded-xl p-4 shadow-sm flex justify-between items-center gap-4 hover:shadow-md transition">
-                                    <div className="flex-1">
-                                        <p className="text-sm text-gray-700 font-medium leading-snug">{item.namaSubIndikator}</p>
-                                    </div>
+                                    {/* Klik deskripsi -> pop-up keterangan (bila ada) */}
+                                    <button
+                                        type="button"
+                                        onClick={() => { if (adaKeterangan) setKeteranganItem(item); }}
+                                        disabled={!adaKeterangan}
+                                        title={adaKeterangan ? "Klik untuk melihat keterangan" : undefined}
+                                        className="flex-1 text-left disabled:cursor-default"
+                                    >
+                                        {/* Ikon Info inline: menempel setelah kata terakhir deskripsi */}
+                                        <span className="text-sm text-gray-700 font-medium leading-snug">
+                                            {item.namaSubIndikator}
+                                            {adaKeterangan && (
+                                                <Info
+                                                    aria-label="Ada keterangan"
+                                                    className="inline-block w-3.5 h-3.5 text-[#581c87] align-[-2px] ml-2"
+                                                />
+                                            )}
+                                        </span>
+                                    </button>
                                     <div className={`
                                         flex items-center justify-center w-10 h-10 rounded-full font-bold text-xs shrink-0 shadow-sm
                                         ${item.nilai >= 4 ? 'bg-green-100 text-green-700' : 
@@ -182,6 +256,13 @@ export default function SiswaIndikatorPage() {
                                         {kriteriaMap[item.nilai] || item.nilai}
                                     </div>
                                 </div>
+
+                                {/* Catatan dari guru (field `catatan` di nilai_indikator) */}
+                                {item.catatan && item.catatan.trim().length > 0 ? (
+                                    <p className="mt-2 px-4 text-xs italic text-gray-400 leading-snug break-words">
+                                        {item.catatan}
+                                    </p>
+                                ) : null}
                             </div>
                         );
                     })}
@@ -189,6 +270,49 @@ export default function SiswaIndikatorPage() {
             )}
         </div>
       </div>
+
+      {/* Pop-up Keterangan Sub Indikator */}
+      {keteranganItem && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => setKeteranganItem(null)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b bg-gray-50">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-[#581c87]">
+                {keteranganItem.namaIndikator}
+              </p>
+              <h3 className="text-sm font-semibold text-gray-800 mt-0.5 leading-snug">
+                {keteranganItem.namaSubIndikator}
+              </h3>
+            </div>
+            <div className="p-4 max-h-[60vh] overflow-y-auto">
+              <p className="text-xs font-medium text-gray-500 mb-2">Keterangan</p>
+              <ul className="space-y-2">
+                {(keteranganItem.keterangan || [])
+                  .filter((k: string) => (k || "").trim().length > 0)
+                  .map((k: string, i: number) => (
+                    <li key={i} className="flex gap-2 text-sm text-gray-700 leading-snug">
+                      <span className="shrink-0 w-4 text-right text-gray-400 text-xs mt-0.5">{i + 1}.</span>
+                      <span>{k}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+            <div className="p-3 border-t bg-gray-50 flex justify-end">
+              <button
+                onClick={() => setKeteranganItem(null)}
+                className="bg-[#581c87] text-white px-4 py-1.5 rounded-lg text-sm hover:bg-[#45156b] transition"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -18,7 +18,7 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { MASTER_MAX } from "@/lib/firestoreQuery";
-import { ArrowLeft, Pencil, Trash2, Loader2, Plus, X } from "lucide-react";
+import { ArrowLeft, Pencil, Trash2, Loader2, Plus, X, Minus } from "lucide-react";
 
 interface IndikatorGroup {
   id: string;
@@ -32,6 +32,19 @@ interface SubIndikator {
   kode: string;
   deskripsi: string;
   periode: string;
+  /**
+   * Beberapa keterangan tambahan untuk satu deskripsi indikator.
+   * Disimpan sebagai array string (`keterangan: string[]`).
+   * Data lama belum punya field ini -> diperlakukan sebagai array kosong.
+   */
+  keterangan?: string[];
+}
+
+interface SubFormData {
+  kode: string;
+  deskripsi: string;
+  periode: string;
+  keterangan: string[];
 }
 
 interface Periode {
@@ -49,7 +62,12 @@ export default function KelolaSubIndikatorPage() {
   const [subIndikators, setSubIndikators] = useState<SubIndikator[]>([]);
   const [loadingSubs, setLoadingSubs] = useState(true);
   const [isSubModalOpen, setIsSubModalOpen] = useState(false);
-  const [subFormData, setSubFormData] = useState({ kode: "", deskripsi: "", periode: "" });
+  const [subFormData, setSubFormData] = useState<SubFormData>({
+    kode: "",
+    deskripsi: "",
+    periode: "",
+    keterangan: [""],
+  });
   const [editingSubId, setEditingSubId] = useState<string | null>(null);
   const [isSubmittingSub, setIsSubmittingSub] = useState(false);
 
@@ -125,14 +143,17 @@ export default function KelolaSubIndikatorPage() {
   const openSubModal = (item?: SubIndikator) => {
     if (item) {
       setEditingSubId(item.id);
+      const existingKeterangan = Array.isArray(item.keterangan) ? item.keterangan : [];
       setSubFormData({
         kode: item.kode,
         deskripsi: item.deskripsi,
         periode: item.periode || selectedPeriode,
+        // Pastikan minimal satu kotak kosong agar user bisa langsung mengetik.
+        keterangan: existingKeterangan.length > 0 ? [...existingKeterangan] : [""],
       });
     } else {
       setEditingSubId(null);
-      setSubFormData({ kode: "", deskripsi: "", periode: selectedPeriode });
+      setSubFormData({ kode: "", deskripsi: "", periode: selectedPeriode, keterangan: [""] });
     }
     setIsSubModalOpen(true);
   };
@@ -140,7 +161,26 @@ export default function KelolaSubIndikatorPage() {
   const closeSubModal = () => {
     setIsSubModalOpen(false);
     setEditingSubId(null);
-    setSubFormData({ kode: "", deskripsi: "", periode: selectedPeriode });
+    setSubFormData({ kode: "", deskripsi: "", periode: selectedPeriode, keterangan: [""] });
+  };
+
+  // --- Handler daftar keterangan (bisa lebih dari satu) ---
+  const handleAddKeterangan = () => {
+    setSubFormData((prev) => ({ ...prev, keterangan: [...prev.keterangan, ""] }));
+  };
+
+  const handleChangeKeterangan = (index: number, value: string) => {
+    setSubFormData((prev) => ({
+      ...prev,
+      keterangan: prev.keterangan.map((item, i) => (i === index ? value : item)),
+    }));
+  };
+
+  const handleRemoveKeterangan = (index: number) => {
+    setSubFormData((prev) => {
+      const next = prev.keterangan.filter((_, i) => i !== index);
+      return { ...prev, keterangan: next.length > 0 ? next : [""] };
+    });
   };
 
   const handleSaveSub = async (e: React.FormEvent) => {
@@ -148,16 +188,24 @@ export default function KelolaSubIndikatorPage() {
     if (!groupId) return;
     setIsSubmittingSub(true);
     try {
+      // Buang kotak yang dibiarkan kosong agar tidak tersimpan string kosong.
+      const keterangan = subFormData.keterangan
+        .map((k) => k.trim())
+        .filter((k) => k.length > 0);
+      const payload = {
+        kode: subFormData.kode,
+        deskripsi: subFormData.deskripsi,
+        periode: subFormData.periode,
+        keterangan,
+        groupId,
+      };
+
       if (editingSubId) {
-        await updateDoc(doc(db, "sub_indikators", editingSubId), {
-          ...subFormData,
-          groupId,
-        });
+        await updateDoc(doc(db, "sub_indikators", editingSubId), payload);
         alert("Sub Indikator berhasil diperbarui!");
       } else {
         await addDoc(collection(db, "sub_indikators"), {
-          ...subFormData,
-          groupId,
+          ...payload,
           createdAt: new Date(),
         });
         alert("Sub Indikator berhasil ditambahkan!");
@@ -342,6 +390,43 @@ export default function KelolaSubIndikatorPage() {
                 <p className="text-xs text-gray-400 mt-1">
                   Kotak dapat ditarik ke bawah untuk memperluas area penulisan.
                 </p>
+              </div>
+
+              {/* Keterangan tambahan: bisa lebih dari satu, tidak tampil di tabel */}
+              <div className="space-y-2">
+                <label className="block text-sm font-medium text-gray-700">Keterangan</label>
+                {subFormData.keterangan.map((nilai, index) => (
+                  <div key={index} className="flex items-start gap-2">
+                    <span className="mt-2 w-5 shrink-0 text-xs text-gray-400">{index + 1}.</span>
+                    <input
+                      type="text"
+                      className="w-full border rounded-lg p-2 text-sm focus:ring-2 focus:ring-[#581c87] outline-none text-gray-900"
+                      placeholder={`Keterangan ${index + 1}`}
+                      value={nilai}
+                      onChange={(e) => handleChangeKeterangan(index, e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveKeterangan(index)}
+                      className="p-2 shrink-0 text-red-600 hover:bg-red-50 rounded-lg transition"
+                      title="Hapus keterangan"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-gray-400">
+                    Keterangan bersifat opsional dan tidak ditampilkan di tabel.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleAddKeterangan}
+                    className="shrink-0 flex items-center gap-1 text-xs font-medium text-[#581c87] border border-[#581c87] px-2 py-1 rounded-lg hover:bg-[#581c87]/5 transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Tambah Keterangan
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Semester</label>

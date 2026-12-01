@@ -19,6 +19,8 @@ export default function SiswaPerkembanganPage() {
     lingkup: string;
     deskripsi: string;
     keterangan: string[];
+    /** Catatan guru dari field `catatan` di koleksi nilai_perkembangan (opsional). */
+    catatan?: string;
     [key: string]: unknown;
   }
 
@@ -152,7 +154,9 @@ export default function SiswaPerkembanganPage() {
                 lingkup: tahap ? tahap.lingkup : "Lainnya",
                 deskripsi: item.namaTahap || tahap?.nama || "-",
                 // Keterangan tambahan dari tahap_perkembangan (bisa kosong pada data lama)
-                keterangan: Array.isArray(tahap?.keterangan) ? tahap.keterangan : []
+                keterangan: Array.isArray(tahap?.keterangan) ? tahap.keterangan : [],
+                // Catatan yang diisi guru di halaman guru/perkembangan/[siswaId]
+                catatan: typeof item.catatan === "string" ? item.catatan : "",
             };
         });
 
@@ -246,12 +250,18 @@ export default function SiswaPerkembanganPage() {
                                         onClick={() => { if (adaKeterangan) setKeteranganItem(item); }}
                                         disabled={!adaKeterangan}
                                         title={adaKeterangan ? "Klik untuk melihat keterangan" : undefined}
-                                        className="flex-1 text-left disabled:cursor-default flex items-start gap-1.5"
+                                        className="flex-1 text-left disabled:cursor-default"
                                     >
-                                        <span className="text-sm text-gray-700 font-medium leading-snug flex-1">{item.deskripsi}</span>
-                                        {adaKeterangan && (
-                                            <Info className="w-3.5 h-3.5 text-[#581c87] shrink-0 mt-0.5" />
-                                        )}
+                                        {/* Ikon Info inline: menempel setelah kata terakhir deskripsi */}
+                                        <span className="text-sm text-gray-700 font-medium leading-snug">
+                                            {item.deskripsi}
+                                            {adaKeterangan && (
+                                                <Info
+                                                    aria-label="Ada keterangan"
+                                                    className="inline-block w-3.5 h-3.5 text-[#581c87] align-[-2px] ml-2"
+                                                />
+                                            )}
+                                        </span>
                                     </button>
                                     <div className={`
                                         flex items-center justify-center w-10 h-10 rounded-full font-bold text-xs shrink-0 shadow-sm
@@ -263,6 +273,13 @@ export default function SiswaPerkembanganPage() {
                                         {kriteriaMap[item.nilai] || item.nilai}
                                     </div>
                                 </div>
+
+                                {/* Catatan dari guru (field `catatan` di nilai_perkembangan) */}
+                                {item.catatan && item.catatan.trim().length > 0 ? (
+                                    <p className="mt-2 px-4 text-xs italic text-gray-400 leading-snug break-words">
+                                        {item.catatan}
+                                    </p>
+                                ) : null}
                             </div>
                         );
                     })}

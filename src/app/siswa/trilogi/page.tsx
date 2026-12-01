@@ -6,7 +6,19 @@ import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { collection, query, where, getDocs, orderBy, limit } from "firebase/firestore";
 import { MASTER_MAX } from "@/lib/firestoreQuery";
-import { ArrowLeft, Loader2, Triangle } from "lucide-react";
+import { ArrowLeft, Loader2, Triangle, Info } from "lucide-react";
+
+interface BarisTrilogi {
+  id: string;
+  subTrilogiId?: string;
+  namaTrilogi: string;
+  namaSubTrilogi?: string;
+  nilai: number;
+  keterangan: string[];
+  /** Catatan guru dari field `catatan` di koleksi nilai_trilogi (opsional). */
+  catatan?: string;
+  [key: string]: unknown;
+}
 
 export default function SiswaTrilogiPage() {
   const router = useRouter();
@@ -16,9 +28,13 @@ export default function SiswaTrilogiPage() {
   const [semesterList, setSemesterList] = useState<any[]>([]);
   const [selectedSemester, setSelectedSemester] = useState("");
   
-  const [nilaiList, setNilaiList] = useState<any[]>([]);
+  const [nilaiList, setNilaiList] = useState<BarisTrilogi[]>([]);
   const [kriteriaMap, setKriteriaMap] = useState<Record<number, string>>({});
   const [subTrilogiMap, setSubTrilogiMap] = useState<Record<string, string>>({});
+  // subTrilogiId -> daftar keterangan (dari sub_trilogi.keterangan)
+  const [keteranganMap, setKeteranganMap] = useState<Record<string, string[]>>({});
+  // Item yang keterangannya sedang ditampilkan di pop-up
+  const [keteranganItem, setKeteranganItem] = useState<BarisTrilogi | null>(null);
   const [loadingData, setLoadingData] = useState(false);
 
   // 1. Auth & User Data
@@ -82,11 +98,14 @@ export default function SiswaTrilogiPage() {
         const qSub = query(collection(db, "sub_trilogi"), limit(MASTER_MAX));
         const snapSub = await getDocs(qSub);
         const subMap: Record<string, string> = {};
+        const ketMap: Record<string, string[]> = {};
         snapSub.forEach(d => {
             const data = d.data();
             subMap[d.id] = data.habit || "";
+            ketMap[d.id] = Array.isArray(data.keterangan) ? data.keterangan : [];
         });
         setSubTrilogiMap(subMap);
+        setKeteranganMap(ketMap);
       } catch (e) {
         console.error("Error fetching master data:", e);
       }
@@ -108,10 +127,25 @@ export default function SiswaTrilogiPage() {
         );
         const snapNilai = await getDocs(qNilai);
         
-        const rawNilai = snapNilai.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        const rawNilai: BarisTrilogi[] = snapNilai.docs.map(doc => {
+            const data = doc.data();
+            return {
+                ...data,
+                id: doc.id,
+                namaTrilogi: (data.namaTrilogi as string) || "",
+                namaSubTrilogi: (data.namaSubTrilogi as string) || "",
+                subTrilogiId: (data.subTrilogiId as string) || "",
+                nilai: Number(data.nilai) || 0,
+                // Catatan yang diisi guru di halaman guru/trilogi/[siswaId]
+                catatan: typeof data.catatan === "string" ? data.catatan : "",
+                // Keterangan disisipkan saat render dari `keteranganMap` (master data
+                // dimuat di effect terpisah, jadi belum tersedia di sini).
+                keterangan: [],
+            };
+        });
 
         // Urutkan berdasarkan Nama Trilogi, lalu Sub Trilogi
-        rawNilai.sort((a: any, b: any) => {
+        rawNilai.sort((a, b) => {
             if (a.namaTrilogi < b.namaTrilogi) return -1;
             if (a.namaTrilogi > b.namaTrilogi) return 1;
             return (a.namaSubTrilogi || "").localeCompare(b.namaSubTrilogi || "");
@@ -127,6 +161,16 @@ export default function SiswaTrilogiPage() {
 
     fetchNilai();
   }, [userData, selectedSemester]);
+
+  // Tutup pop-up keterangan dengan tombol Esc
+  useEffect(() => {
+    if (!keteranganItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKeteranganItem(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keteranganItem]);
 
   if (loading) return <div className="min-h-screen flex items-center justify-center bg-gray-50"><Loader2 className="w-8 h-8 animate-spin text-[#581c87]" /></div>;
 
@@ -172,6 +216,10 @@ export default function SiswaTrilogiPage() {
                     {nilaiList.map((item, index) => {
                         // Tampilkan Header Trilogi jika berbeda dengan item sebelumnya
                         const showHeader = index === 0 || nilaiList[index - 1].namaTrilogi !== item.namaTrilogi;
+                        // Keterangan diambil dari master sub_trilogi (bisa berisi banyak keterangan)
+                        const daftarKeterangan: string[] = (item.subTrilogiId ? keteranganMap[item.subTrilogiId] : []) || [];
+                        const cleanKeterangan = daftarKeterangan.filter((k) => (k || "").trim().length > 0);
+                        const adaKeterangan = cleanKeterangan.length > 0;
                         return (
                             <div key={item.id}>
                                 {showHeader && (
@@ -180,12 +228,28 @@ export default function SiswaTrilogiPage() {
                                     </h3>
                                 )}
                                 <div className="bg-white border border-gray-100 rounded-xl p-4 shadow-sm flex justify-between items-center gap-4 hover:shadow-md transition">
-                                    <div className="flex-1">
+                                    {/* Klik area habit + deskripsi -> pop-up keterangan (bila ada) */}
+                                    <button
+                                        type="button"
+                                        onClick={() => { if (adaKeterangan) setKeteranganItem({ ...item, keterangan: cleanKeterangan }); }}
+                                        disabled={!adaKeterangan}
+                                        title={adaKeterangan ? "Klik untuk melihat keterangan" : undefined}
+                                        className="flex-1 text-left disabled:cursor-default"
+                                    >
                                         <span className="block text-xs font-bold text-purple-700 mb-0.5">
-                                            {subTrilogiMap[item.subTrilogiId] || ""}
+                                            {subTrilogiMap[item.subTrilogiId || ""] || ""}
                                         </span>
-                                        <p className="text-sm text-gray-700 font-medium leading-snug">{item.namaSubTrilogi}</p>
-                                    </div>
+                                        {/* Ikon Info inline: menempel setelah kata terakhir deskripsi */}
+                                        <span className="block text-sm text-gray-700 font-medium leading-snug">
+                                            {item.namaSubTrilogi}
+                                            {adaKeterangan && (
+                                                <Info
+                                                    aria-label="Ada keterangan"
+                                                    className="inline-block w-3.5 h-3.5 text-[#581c87] align-[-2px] ml-2"
+                                                />
+                                            )}
+                                        </span>
+                                    </button>
                                     <div className={`
                                         flex items-center justify-center w-10 h-10 rounded-full font-bold text-xs shrink-0 shadow-sm
                                         ${item.nilai >= 4 ? 'bg-green-100 text-green-700' : 
@@ -196,6 +260,13 @@ export default function SiswaTrilogiPage() {
                                         {kriteriaMap[item.nilai] || item.nilai}
                                     </div>
                                 </div>
+
+                                {/* Catatan dari guru (field `catatan` di nilai_trilogi) */}
+                                {item.catatan && item.catatan.trim().length > 0 ? (
+                                    <p className="mt-2 px-4 text-xs italic text-gray-400 leading-snug break-words">
+                                        {item.catatan}
+                                    </p>
+                                ) : null}
                             </div>
                         );
                     })}
@@ -203,6 +274,49 @@ export default function SiswaTrilogiPage() {
             )}
         </div>
       </div>
+
+      {/* Pop-up Keterangan Sub Trilogi */}
+      {keteranganItem && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => setKeteranganItem(null)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b bg-gray-50">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-[#581c87]">
+                {keteranganItem.namaTrilogi}
+              </p>
+              <h3 className="text-sm font-semibold text-gray-800 mt-0.5 leading-snug">
+                {keteranganItem.namaSubTrilogi}
+              </h3>
+            </div>
+            <div className="p-4 max-h-[60vh] overflow-y-auto">
+              <p className="text-xs font-medium text-gray-500 mb-2">Keterangan</p>
+              <ul className="space-y-2">
+                {(keteranganItem.keterangan || [])
+                  .filter((k: string) => (k || "").trim().length > 0)
+                  .map((k: string, i: number) => (
+                    <li key={i} className="flex gap-2 text-sm text-gray-700 leading-snug">
+                      <span className="shrink-0 w-4 text-right text-gray-400 text-xs mt-0.5">{i + 1}.</span>
+                      <span>{k}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+            <div className="p-3 border-t bg-gray-50 flex justify-end">
+              <button
+                onClick={() => setKeteranganItem(null)}
+                className="bg-[#581c87] text-white px-4 py-1.5 rounded-lg text-sm hover:bg-[#45156b] transition"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

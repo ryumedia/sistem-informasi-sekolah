@@ -19,7 +19,7 @@ import {
   serverTimestamp,
   limit,
 } from "firebase/firestore";
-import { ArrowLeft, Loader2, Pencil, X } from "lucide-react";
+import { ArrowLeft, Loader2, Pencil, X, Info, MessageSquarePlus } from "lucide-react";
 import { MASTER_MAX } from "@/lib/firestoreQuery";
 
 interface SubIndikator {
@@ -28,6 +28,16 @@ interface SubIndikator {
   groupName: string;
   groupId: string; // ID indikator_groups (untuk filter jenjang)
   periode?: string; // Semester tempat sub indikator berlaku
+  /** Keterangan tambahan (array) dari halaman Admin > Indikator. */
+  keterangan?: string[];
+}
+
+/** Entri nilai per sub indikator untuk semester terpilih. */
+interface NilaiEntry {
+  nilai: number;
+  docId: string;
+  /** Catatan guru untuk nilai ini (field `catatan` di koleksi nilai_indikator). */
+  catatan?: string;
 }
 
 export default function DetailIndikatorSiswaPage() {
@@ -49,8 +59,8 @@ export default function DetailIndikatorSiswaPage() {
   const [jenjangSiswa, setJenjangSiswa] = useState<string>("");
   // true setelah proses pencocokan jenjang selesai (agar tidak menampilkan semua sub indikator sementara)
   const [jenjangResolved, setJenjangResolved] = useState(false);
-  // indikatorId -> { nilai: number, docId: string }
-  const [nilaiMap, setNilaiMap] = useState<Record<string, { nilai: number; docId: string }>>({});
+  // indikatorId -> { nilai, docId, catatan }
+  const [nilaiMap, setNilaiMap] = useState<Record<string, NilaiEntry>>({});
   const [kriteriaMap, setKriteriaMap] = useState<Record<number, string>>({});
   // Referensi untuk melengkapi data yang dikirim ke firestore
   const [kelasRef, setKelasRef] = useState<{ id: string; namaKelas: string } | null>(null);
@@ -60,6 +70,12 @@ export default function DetailIndikatorSiswaPage() {
   const [loadingNilai, setLoadingNilai] = useState(false);
   const [editingIndikatorId, setEditingIndikatorId] = useState<string | null>(null);
   const [savingIndikatorId, setSavingIndikatorId] = useState<string | null>(null);
+  // Indikator yang keterangannya sedang ditampilkan di pop-up
+  const [keteranganIndikator, setKeteranganIndikator] = useState<SubIndikator | null>(null);
+  // Sub indikator yang catatannya sedang diisi/diedit di pop-up
+  const [catatanItem, setCatatanItem] = useState<SubIndikator | null>(null);
+  const [catatanDraft, setCatatanDraft] = useState<string>("");
+  const [savingCatatan, setSavingCatatan] = useState(false);
 
   // 1. Auth & Guru Data
   useEffect(() => {
@@ -189,6 +205,10 @@ export default function DetailIndikatorSiswaPage() {
             groupName: groupMap.get(groupId) || "Lainnya",
             groupId: groupId || "",
             periode: data.periode || "",
+            // Keterangan tambahan dari Admin > Indikator (array string).
+            // Tanpa baris ini, `keterangan` selalu undefined sehingga card
+            // tidak bisa diklik dan pop-up tidak pernah terbuka.
+            keterangan: Array.isArray(data.keterangan) ? data.keterangan : [],
           } as SubIndikator;
         });
 
@@ -269,7 +289,7 @@ export default function DetailIndikatorSiswaPage() {
           where("semesterId", "==", selectedSemester)
         ));
 
-        const map: Record<string, { nilai: number; docId: string }> = {};
+        const map: Record<string, NilaiEntry> = {};
         snapNilai.forEach(docN => {
           const d = docN.data();
           // Fallback berbagai kemungkinan nama field (konsisten dengan halaman daftar)
@@ -277,7 +297,11 @@ export default function DetailIndikatorSiswaPage() {
           if (idRef) {
             // Simpan nilai terbesar per indikator (konsisten dengan logic sebelumnya)
             if (!map[idRef] || d.nilai > map[idRef].nilai) {
-              map[idRef] = { nilai: d.nilai, docId: docN.id };
+              map[idRef] = {
+                nilai: d.nilai,
+                docId: docN.id,
+                catatan: typeof d.catatan === "string" ? d.catatan : "",
+              };
             }
           }
         });
@@ -299,13 +323,15 @@ export default function DetailIndikatorSiswaPage() {
       const subIndikator = indikatorList.find(i => i.id === indikatorId);
       const semester = semesterList.find(s => s.id === selectedSemester);
       if (existing && existing.docId !== "new") {
-        // Update dokumen yang sudah ada
+        // Update dokumen yang sudah ada.
+        // `catatan` sengaja TIDAK ditulis di sini agar catatan yang sudah
+        // diisi guru tidak terhapus saat nilai diubah.
         await updateDoc(doc(db, "nilai_indikator", existing.docId), {
           nilai,
           updatedAt: serverTimestamp(),
         });
       } else {
-        await addDoc(collection(db, "nilai_indikator"), {
+        const newRef = await addDoc(collection(db, "nilai_indikator"), {
           cabangId: cabangRef?.id || "",
           namaCabang: siswa?.cabang || cabangRef?.nama || "",
           kelasId: kelasRef?.id || "",
@@ -324,10 +350,20 @@ export default function DetailIndikatorSiswaPage() {
           tanggal: new Date().toISOString().split("T")[0],
           createdAt: serverTimestamp(),
         });
+
+        // PENTING: simpan docId asli hasil addDoc (bukan "new") agar perubahan
+        // nilai berikutnya tidak membuat dokumen duplikat dan catatan tidak
+        // tersimpan ke dokumen yang salah.
+        setNilaiMap(prev => ({
+          ...prev,
+          [indikatorId]: { nilai, docId: newRef.id, catatan: existing?.catatan || "" },
+        }));
+        setEditingIndikatorId(null);
+        return;
       }
       setNilaiMap(prev => ({
         ...prev,
-        [indikatorId]: { nilai, docId: existing?.docId || "new" },
+        [indikatorId]: { nilai, docId: existing?.docId || "new", catatan: existing?.catatan || "" },
       }));
       setEditingIndikatorId(null);
     } catch (e) {
@@ -337,6 +373,69 @@ export default function DetailIndikatorSiswaPage() {
       setSavingIndikatorId(null);
     }
   };
+
+  // Tutup pop-up keterangan dengan tombol Esc
+  useEffect(() => {
+    if (!keteranganIndikator) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setKeteranganIndikator(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keteranganIndikator]);
+
+  // --- Catatan per nilai ---
+  /** Tombol "+ Catatan" hanya muncul bila guru sudah memberi nilai di semester ini. */
+  const openCatatanModal = (item: SubIndikator) => {
+    setCatatanItem(item);
+    setCatatanDraft(nilaiMap[item.id]?.catatan || "");
+  };
+
+  /**
+   * Simpan catatan dengan cara MENGUBAH dokumen nilai yang sudah ada
+   * (bukan membuat dokumen baru). Catatan boleh dikosongkan lalu disimpan.
+   */
+  const handleSaveCatatan = async () => {
+    if (!catatanItem) return;
+    const entry = nilaiMap[catatanItem.id];
+    if (!entry || !entry.docId || entry.docId === "new") {
+      alert("Simpan nilai terlebih dahulu sebelum menambahkan catatan.");
+      return;
+    }
+    setSavingCatatan(true);
+    try {
+      const catatan = catatanDraft.trim();
+      // String kosong disimpan sebagai "" agar catatan bisa dikosongkan.
+      await updateDoc(doc(db, "nilai_indikator", entry.docId), {
+        catatan,
+        updatedAt: serverTimestamp(),
+      });
+      setNilaiMap(prev => ({
+        ...prev,
+        [catatanItem.id]: { ...prev[catatanItem.id], catatan },
+      }));
+      setCatatanItem(null);
+      setCatatanDraft("");
+    } catch (e) {
+      console.error("Error saving catatan:", e);
+      alert("Gagal menyimpan catatan.");
+    } finally {
+      setSavingCatatan(false);
+    }
+  };
+
+  // Tutup pop-up catatan dengan tombol Esc
+  useEffect(() => {
+    if (!catatanItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCatatanItem(null);
+        setCatatanDraft("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [catatanItem]);
 
   if (loading) return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -397,7 +496,36 @@ export default function DetailIndikatorSiswaPage() {
                       </h4>
                     )}
                     <div className="flex justify-between items-start gap-4 py-2 border-b border-gray-50 hover:bg-gray-50 transition px-1 rounded">
-                      <p className="text-sm text-gray-700 flex-1 leading-snug">{indikator.deskripsi}</p>
+                      {/* Klik kartu deskripsi -> pop-up keterangan (bila ada) */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const daftar = Array.isArray(indikator.keterangan)
+                            ? indikator.keterangan.filter(k => (k || "").trim().length > 0)
+                            : [];
+                          if (daftar.length === 0) return; // tanpa keterangan: tetap seperti biasa
+                          setKeteranganIndikator(indikator);
+                        }}
+                        disabled={!Array.isArray(indikator.keterangan) || indikator.keterangan.every(k => (k || "").trim().length === 0)}
+                        title={
+                          Array.isArray(indikator.keterangan) && indikator.keterangan.some(k => (k || "").trim().length > 0)
+                            ? "Klik untuk melihat keterangan"
+                            : undefined
+                        }
+                        className="flex-1 text-left disabled:cursor-default"
+                      >
+                        {/* Ikon Info dibuat inline di dalam teks agar menempel tepat
+                            setelah kata terakhir, bukan terdorong ke ujung baris. */}
+                        <span className="text-sm text-gray-700 leading-snug">
+                          {indikator.deskripsi}
+                          {Array.isArray(indikator.keterangan) && indikator.keterangan.some(k => (k || "").trim().length > 0) && (
+                            <Info
+                              aria-label="Ada keterangan"
+                              className="inline-block w-3.5 h-3.5 text-[#581c87] align-[-2px] ml-2"
+                            />
+                          )}
+                        </span>
+                      </button>
                       <div className="shrink-0">
                         {isEditing ? (
                           /* Mode Edit: pilihan nilai inline */
@@ -452,6 +580,31 @@ export default function DetailIndikatorSiswaPage() {
                         )}
                       </div>
                     </div>
+
+                    {/* Catatan di bawah card: tombol + redaksi catatan */}
+                    {nilai ? (
+                      <div className="pb-2 pt-0.5 px-1">
+                        <button
+                          type="button"
+                          onClick={() => openCatatanModal(indikator)}
+                          title={entry?.catatan ? "Edit catatan" : "Tambah catatan"}
+                          // ===== UKURAN TOMBOL CATATAN (ubah di sini) =====
+                          className={`inline-flex items-center gap-0.5 text-xs leading-none font-medium px-1 py-0.5 rounded border transition ${
+                            entry?.catatan
+                              ? 'text-[#581c87] border-[#581c87]/40 bg-[#581c87]/5 hover:bg-[#581c87]/10'
+                              : 'text-gray-500 border-gray-200 hover:text-[#581c87] hover:border-[#581c87]/40'
+                          }`}
+                        >
+                          <MessageSquarePlus className="w-2.5 h-2.5" />
+                          {entry?.catatan ? "Edit Catatan" : "+ Catatan"}
+                        </button>
+                        {entry?.catatan ? (
+                          <p className="mt-1 text-xs italic text-blue-800 leading-snug break-words">
+                            {entry.catatan}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}
@@ -468,6 +621,104 @@ export default function DetailIndikatorSiswaPage() {
           )}
         </div>
       </div>
+
+      {/* Pop-up Keterangan Deskripsi Indikator */}
+      {keteranganIndikator && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => setKeteranganIndikator(null)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b bg-gray-50">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-[#581c87]">
+                {keteranganIndikator.groupName}
+              </p>
+              <h3 className="text-sm font-semibold text-gray-800 mt-0.5 leading-snug">
+                {keteranganIndikator.deskripsi}
+              </h3>
+            </div>
+            <div className="p-4 max-h-[60vh] overflow-y-auto">
+              <p className="text-xs font-medium text-gray-500 mb-2">Keterangan</p>
+              <ul className="space-y-2">
+                {(keteranganIndikator.keterangan || [])
+                  .filter((k) => (k || "").trim().length > 0)
+                  .map((k, i) => (
+                    <li key={i} className="flex gap-2 text-sm text-gray-700 leading-snug">
+                      <span className="shrink-0 w-4 text-right text-gray-400 text-xs mt-0.5">{i + 1}.</span>
+                      <span>{k}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+            <div className="p-3 border-t bg-gray-50 flex justify-end">
+              <button
+                onClick={() => setKeteranganIndikator(null)}
+                className="bg-[#581c87] text-white px-4 py-1.5 rounded-lg text-sm hover:bg-[#45156b] transition"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Catatan Nilai */}
+      {catatanItem && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => { setCatatanItem(null); setCatatanDraft(""); }}
+        >
+          <div
+            className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b bg-gray-50">
+              <p className="text-[10px] font-bold uppercase tracking-wide text-[#581c87]">
+                {catatanItem.groupName}
+              </p>
+              <h3 className="text-sm font-semibold text-gray-800 mt-0.5 leading-snug">
+                {catatanItem.deskripsi}
+              </h3>
+            </div>
+            <div className="p-4">
+              <label className="block text-xs font-medium text-gray-600 mb-1">
+                Catatan untuk nilai ini (opsional)
+              </label>
+              <textarea
+                rows={4}
+                autoFocus
+                className="w-full border rounded-lg p-2 text-sm focus:ring-2 focus:ring-[#581c87] outline-none text-gray-900 resize-y min-h-[100px]"
+                placeholder="Tulis catatan perkembangan anak..."
+                value={catatanDraft}
+                onChange={(e) => setCatatanDraft(e.target.value)}
+              />
+              <p className="text-xs text-gray-400 mt-1">
+                Kosongkan kotak lalu simpan untuk menghapus catatan.
+              </p>
+            </div>
+            <div className="p-3 border-t bg-gray-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setCatatanItem(null); setCatatanDraft(""); }}
+                className="text-sm text-gray-500 hover:text-gray-700 px-3 py-2"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveCatatan}
+                disabled={savingCatatan}
+                className="bg-[#581c87] text-white px-4 py-1.5 rounded-lg text-sm hover:bg-[#45156b] transition disabled:opacity-50"
+              >
+                {savingCatatan ? "Menyimpan..." : "Simpan"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
