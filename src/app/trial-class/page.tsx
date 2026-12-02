@@ -14,7 +14,7 @@ interface Lokasi {
 }
 
 // Pilihan rencana program (hardcode)
-const PROGRAM_OPTIONS = ['Daycare', 'Playgroup', 'TK', 'TK + Daycare'] as const;
+const PROGRAM_OPTIONS = ['Daycare', 'Playgroup', 'TK', 'TK + Daycare', 'Pendidikan Dasar'] as const;
 
 interface JadwalTrial {
   id: string;

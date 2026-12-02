@@ -22,6 +22,7 @@ import {
 } from "firebase/firestore";
 import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
 import { parseTanggalArusKas } from "@/lib/arusKasTanggal";
+import { normalizeLokasi } from "@/hooks/useLokasiKepalaSekolah";
 import { onAuthStateChanged } from "firebase/auth";
 import { Plus, ArrowUpCircle, ArrowDownCircle, X, Trash2, Wallet, Download, FileSpreadsheet, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 
@@ -39,13 +40,27 @@ interface ArusKas {
   refId?: string;
 }
 
-/** Salinan cache lokal hasil listener terakhir, dipakai bila server tidak bisa dihubungi. */
+/**
+ * Salinan cache lokal hasil listener terakhir, dipakai bila server tidak bisa dihubungi.
+ *
+ * Cache disimpan TERPISAH per cabang yang terkunci (role Kepala Sekolah). Dulu
+ * cache dipakai tanpa memandang cabang, sehingga setelah login sebagai Kepala
+ * Sekolah, data cabang lain (dari sesi Admin sebelumnya di browser yang sama)
+ * sempat tampil sebelum server menjawab.
+ */
 const LAST_SNAPSHOT_KEY = "aruskas_last_snapshot";
 
-function readCachedArusKas(): ArusKas[] {
+function cacheKeyFor(lockedCabang?: string, scopeLoading?: boolean) {
+  // Selama penentuan cabang belum selesai, jangan baca cache sama sekali.
+  if (lockedCabang) return `${LAST_SNAPSHOT_KEY}:${lockedCabang}`;
+  if (scopeLoading) return `${LAST_SNAPSHOT_KEY}:none`;
+  return LAST_SNAPSHOT_KEY;
+}
+
+function readCachedArusKas(cacheKey: string): ArusKas[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(LAST_SNAPSHOT_KEY);
+    const raw = window.localStorage.getItem(cacheKey);
     if (!raw) return [];
     return (JSON.parse(raw) as ArusKas[]).map(item => ({
       ...item,
@@ -57,10 +72,10 @@ function readCachedArusKas(): ArusKas[] {
   }
 }
 
-function writeCachedArusKas(list: ArusKas[]) {
+function writeCachedArusKas(cacheKey: string, list: ArusKas[]) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(LAST_SNAPSHOT_KEY, JSON.stringify(list));
+    window.localStorage.setItem(cacheKey, JSON.stringify(list));
   } catch {
     // localStorage penuh / diblokir: abaikan, hanya cache bantuan.
   }
@@ -91,6 +106,11 @@ export default function ArusKasPage() {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [userRole, setUserRole] = useState("");
+  // Cabang milik Kepala Sekolah. Bila terisi, seluruh halaman (query, dropdown,
+  // total) dikunci ke cabang tersebut; data cabang lain tidak ditampilkan.
+  const [lockedCabang, setLockedCabang] = useState("");
+  // true selama data user (role + cabang) belum selesai dibaca dari Firestore.
+  const [scopeLoading, setScopeLoading] = useState(true);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalType, setModalType] = useState<"Masuk" | "Keluar">("Masuk");
@@ -108,22 +128,25 @@ export default function ArusKasPage() {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      if (currentUser) {
-        try {
+      try {
+        if (currentUser?.email) {
           const q = query(collection(db, "guru"), where("email", "==", currentUser.email));
           const querySnapshot = await getDocs(q);
           if (!querySnapshot.empty) {
             const userData = querySnapshot.docs[0].data();
-            setUserRole(userData.role);
-            if (userData.role === "Kepala Sekolah") {
+            setUserRole(userData.role || "");
+            if (userData.role === "Kepala Sekolah" && userData.cabang) {
+              setLockedCabang(userData.cabang);
               setFilterCabang(userData.cabang);
             }
           } else {
-             setUserRole("Admin"); 
+            setUserRole("Admin");
           }
-        } catch (error) {
-          console.error("Error fetching user data:", error);
         }
+      } catch (error) {
+        console.error("Error fetching user data:", error);
+      } finally {
+        setScopeLoading(false);
       }
     });
     return () => unsubscribe();
@@ -149,13 +172,21 @@ export default function ArusKasPage() {
   }, []);
 
   useEffect(() => {
+    // Query dan cache tidak boleh jalan sebelum cabang user diketahui, karena
+    // hasil tanpa filter cabang akan menampilkan data cabang lain ke Kepala Sekolah.
+    if (scopeLoading) return;
+
     setLoading(true);
     setHasMore(false);
     setNextCursor(null);
 
+    // Dibatasi ke cabang sendiri bila role dikunci (Kepala Sekolah).
+    const scopeConstraints = lockedCabang ? [where("cabang", "==", lockedCabang)] : [];
+    const cacheKey = cacheKeyFor(lockedCabang, scopeLoading);
+
     // Tampilkan dulu hasil cache (instan, tanpa biaya baca) supaya kartu Total
     // Pemasukan/Pengeluaran tidak sempat tampil 0 menunggu server.
-    const cached = readCachedArusKas();
+    const cached = readCachedArusKas(cacheKey);
     if (cached.length > 0) {
       setDataList(cached);
       setLoading(false);
@@ -164,7 +195,12 @@ export default function ArusKasPage() {
     // Halaman pertama: 500 transaksi terbaru. Halaman berikutnya dimuat lewat
     // tombol "Muat lebih banyak" (startAfter) sehingga data lama tetap terjangkau
     // tanpa mengunduh seluruh 2.000+ dokumen sekaligus.
-    const q = query(collection(db, "arus_kas"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
+    const q = query(
+      collection(db, "arus_kas"),
+      ...scopeConstraints,
+      orderBy("tanggal", "desc"),
+      limit(DEFAULT_PAGE_SIZE)
+    );
 
     const applySnapshot = (
       querySnapshot: { docs: QueryDocumentSnapshot<DocumentData>[] }
@@ -185,7 +221,7 @@ export default function ArusKasPage() {
         ? querySnapshot.docs[querySnapshot.docs.length - 1]
         : null);
       setHasMore(querySnapshot.docs.length === DEFAULT_PAGE_SIZE);
-      writeCachedArusKas(data);
+      writeCachedArusKas(cacheKey, data);
       setLoading(false);
     };
 
@@ -207,15 +243,17 @@ export default function ArusKasPage() {
     );
 
     return () => unsubscribe(); // Berhenti mendengarkan saat komponen unmount
-  }, [reloadKey]);
+  }, [reloadKey, scopeLoading, lockedCabang]);
 
   /** Ambil 500 transaksi berikutnya (lebih lama) dan gabungkan ke daftar. */
   const loadMore = async () => {
     if (!nextCursor || isLoadingMore) return;
     setIsLoadingMore(true);
     try {
+      const scopeConstraints = lockedCabang ? [where("cabang", "==", lockedCabang)] : [];
       const q = query(
         collection(db, "arus_kas"),
+        ...scopeConstraints,
         orderBy("tanggal", "desc"),
         startAfter(nextCursor),
         limit(DEFAULT_PAGE_SIZE)
@@ -234,7 +272,7 @@ export default function ArusKasPage() {
       setDataList(prev => {
         const existing = new Set(prev.map(item => item.id));
         const merged = [...prev, ...more.filter(item => !existing.has(item.id))];
-        writeCachedArusKas(merged);
+        writeCachedArusKas(cacheKeyFor(lockedCabang, scopeLoading), merged);
         return merged;
       });
       setNextCursor(snapshot.docs.length === DEFAULT_PAGE_SIZE
@@ -249,6 +287,16 @@ export default function ArusKasPage() {
     }
   };
 
+  // Cabang yang dipakai untuk memfilter: Kepala Sekolah selalu memakai cabangnya
+  // sendiri, walau state filter berubah karena sebab apa pun.
+  const effectiveCabang = lockedCabang || filterCabang;
+  const isCabangLocked = !!lockedCabang;
+  // Cabang yang ditampilkan di atribut value select, agar nama cabang user tetap
+  // terpilih walau penulisan nama di master `cabang` sedikit berbeda.
+  const cabangSelectValue = isCabangLocked
+    ? (cabangList.find(c => normalizeLokasi(c.nama) === normalizeLokasi(lockedCabang))?.nama || lockedCabang)
+    : filterCabang;
+
   // Urutkan berdasarkan tanggal terbaru (bukan dikelompokkan per jenis).
   // Data yang tanggalnya tidak dikenali ditaruh paling bawah.
   const filteredData = dataList
@@ -261,14 +309,16 @@ export default function ArusKasPage() {
       if (sDate) sDate.setHours(0, 0, 0, 0);
       if (eDate) eDate.setHours(23, 59, 59, 999);
 
-      const tgl = item.tanggal.getTime();
+      const tgl = parseTanggalArusKas(item.tanggal).getTime();
       const matchDate = (!sDate || tgl >= sDate.getTime()) && (!eDate || tgl <= eDate.getTime());
-      const matchCabang = filterCabang ? item.cabang === filterCabang : true;
+      const matchCabang = effectiveCabang
+        ? normalizeLokasi(item.cabang) === normalizeLokasi(effectiveCabang)
+        : true;
       const matchNomenklatur = filterNomenklatur ? item.nomenklatur === filterNomenklatur : true;
 
       return matchDate && matchCabang && matchNomenklatur;
     })
-    .sort((a, b) => b.tanggal.getTime() - a.tanggal.getTime());
+    .sort((a, b) => parseTanggalArusKas(b.tanggal).getTime() - parseTanggalArusKas(a.tanggal).getTime());
 
   // Pagination Logic
   const indexOfLastItem = currentPage * itemsPerPage; 
@@ -278,15 +328,15 @@ export default function ArusKasPage() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [startDate, endDate, filterCabang, filterNomenklatur]);
+  }, [startDate, endDate, effectiveCabang, filterNomenklatur]);
 
   const totalPemasukan = filteredData
     .filter(item => item.jenis === "Masuk")
-    .reduce((acc, curr) => acc + curr.nominal, 0);
+    .reduce((acc, curr) => acc + (Number(curr.nominal) || 0), 0);
 
   const totalPengeluaran = filteredData
     .filter(item => item.jenis === "Keluar")
-    .reduce((acc, curr) => acc + curr.nominal, 0);
+    .reduce((acc, curr) => acc + (Number(curr.nominal) || 0), 0);
 
   const totalSaldo = totalPemasukan - totalPengeluaran;
 
@@ -328,7 +378,12 @@ export default function ArusKasPage() {
     }
   };
 
+  // Hanya Admin/Direktur/Yayasan yang boleh mengubah data; peran lain (termasuk
+  // Kepala Sekolah) hanya membaca arus kas cabangnya.
+  const canManage = ["Admin", "Direktur", "Yayasan"].includes(userRole);
+
   const handleDelete = async (id: string) => {
+    if (!canManage) return;
     if(confirm("Yakin ingin menghapus data ini?")) {
       try {
         await deleteDoc(doc(db, "arus_kas", id));
@@ -345,7 +400,7 @@ export default function ArusKasPage() {
       const XLSX = await import("xlsx");
 
       const dataToExport = filteredData.map(item => ({
-        Tanggal: formatDate(item.tanggal),
+        Tanggal: formatDate(parseTanggalArusKas(item.tanggal)),
         Cabang: item.cabang,
         Keterangan: item.keterangan,
         Nomenklatur: item.nomenklatur,
@@ -380,17 +435,17 @@ export default function ArusKasPage() {
       // Filter Info
       doc.setFontSize(11);
       doc.text(`Periode: ${startDate} s/d ${endDate}`, 14, 30);
-      doc.text(`Cabang: ${filterCabang || "Semua Cabang"}`, 14, 36);
+      doc.text(`Cabang: ${effectiveCabang || "Semua Cabang"}`, 14, 36);
 
       // Table
       const tableColumn = ["Tanggal", "Cabang", "Keterangan", "Nomenklatur", "Jenis", "Nominal"];
       const tableRows = filteredData.map(item => [
-        formatDate(item.tanggal),
+        formatDate(parseTanggalArusKas(item.tanggal)),
         item.cabang,
         item.keterangan,
         item.nomenklatur,
         item.jenis,
-        `Rp ${item.nominal.toLocaleString("id-ID")}`
+        `Rp ${(Number(item.nominal) || 0).toLocaleString("id-ID")}`
       ]);
 
       autoTable(doc, {
@@ -420,7 +475,12 @@ export default function ArusKasPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-col lg:flex-row justify-between items-center gap-4">
-        <h1 className="text-2xl font-bold text-gray-800">Arus Kas Sekolah</h1>
+        <div>
+          <h1 className="text-2xl font-bold text-gray-800">Arus Kas Sekolah</h1>
+          {isCabangLocked && (
+            <p className="text-xs text-gray-500 mt-1">Menampilkan data cabang <span className="font-semibold text-gray-700">{lockedCabang}</span> saja.</p>
+          )}
+        </div>
         
         <div className="flex flex-wrap gap-2 items-center justify-end">
           <div className="flex items-center gap-2">
@@ -440,12 +500,16 @@ export default function ArusKasPage() {
             />
           </div>
           <select 
-            className={`border rounded-lg p-2 text-sm bg-white outline-none focus:ring-2 focus:ring-[#581c87] text-gray-900 ${userRole === "Kepala Sekolah" ? "bg-gray-100 cursor-not-allowed" : ""}`} 
-            value={filterCabang} 
+            className={`border rounded-lg p-2 text-sm bg-white outline-none focus:ring-2 focus:ring-[#581c87] text-gray-900 ${isCabangLocked ? "bg-gray-100 cursor-not-allowed text-gray-600" : ""}`} 
+            value={cabangSelectValue}  
             onChange={(e) => setFilterCabang(e.target.value)}
-            disabled={userRole === "Kepala Sekolah"}
+            disabled={isCabangLocked}
+            title={isCabangLocked ? "Terkunci sesuai cabang Anda" : undefined}
           >
-            {userRole !== "Kepala Sekolah" && <option value="">Semua Cabang</option>}
+            {!isCabangLocked && <option value="">Semua Cabang</option>}
+            {isCabangLocked && !cabangList.some(c => normalizeLokasi(c.nama) === normalizeLokasi(lockedCabang)) && (
+              <option value={lockedCabang}>{lockedCabang}</option>
+            )}
             {cabangList.map((c) => <option key={c.id} value={c.nama}>{c.nama}</option>)}
           </select>
           <select className="border rounded-lg p-2 text-sm bg-white outline-none focus:ring-2 focus:ring-[#581c87] text-gray-900" value={filterNomenklatur} onChange={(e) => setFilterNomenklatur(e.target.value)}>
@@ -455,7 +519,7 @@ export default function ArusKasPage() {
             ))}
           </select>
 
-          {["Admin", "Direktur", "Yayasan"].includes(userRole) && (
+          {canManage && (
             <>
               <button onClick={() => openModal("Masuk")} className="bg-green-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-green-700 transition text-sm">
                 <Plus className="w-4 h-4" /> Pemasukan
@@ -514,18 +578,18 @@ export default function ArusKasPage() {
               <th className="p-4">Keterangan / Nomenklatur</th>
               <th className="p-4">Jenis</th>
               <th className="p-4">Nominal</th>
-              <th className="p-4">Aksi</th>
+              {canManage && <th className="p-4">Aksi</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
             {loading ? (
-              <tr><td colSpan={6} className="p-8 text-center">Memuat data...</td></tr>
+              <tr><td colSpan={canManage ? 6 : 5} className="p-8 text-center">Memuat data...</td></tr>
             ) : filteredData.length === 0 ? (
-              <tr><td colSpan={6} className="p-8 text-center">Belum ada data arus kas pada periode ini.</td></tr>
+              <tr><td colSpan={canManage ? 6 : 5} className="p-8 text-center">Belum ada data arus kas pada periode ini.</td></tr>
             ) : (
               currentItems.map((item) => (
                 <tr key={item.id} className="hover:bg-gray-50">
-                  <td className="p-4">{formatDate(item.tanggal)}</td>
+                  <td className="p-4">{formatDate(parseTanggalArusKas(item.tanggal))}</td>
                   <td className="p-4">{item.cabang}</td>
                   <td className="p-4">
                     <div className="font-medium text-gray-900">{item.keterangan}</div>
@@ -539,13 +603,15 @@ export default function ArusKasPage() {
                     </span>
                   </td>
                   <td className={`p-4 font-bold ${item.jenis === 'Masuk' ? 'text-green-600' : 'text-red-600'}`}>
-                    {item.jenis === 'Masuk' ? '+' : '-'} Rp {item.nominal.toLocaleString("id-ID")}
+                    {item.jenis === 'Masuk' ? '+' : '-'} Rp {(Number(item.nominal) || 0).toLocaleString("id-ID")}
                   </td>
-                  <td className="p-4">
-                    <button onClick={() => handleDelete(item.id)} className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition">
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </td>
+                  {canManage && (
+                    <td className="p-4">
+                      <button onClick={() => handleDelete(item.id)} className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))
             )}
