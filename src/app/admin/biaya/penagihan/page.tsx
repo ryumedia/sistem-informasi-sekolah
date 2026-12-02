@@ -15,6 +15,7 @@ import {
   onSnapshot,
 } from "firebase/firestore";
 import { onAuthStateChanged } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import { format } from 'date-fns';
 import Link from 'next/link';
 import { Eye, Send, Loader2, Plus, X, Search } from 'lucide-react';
@@ -35,6 +36,7 @@ interface Tagihan {
   tahun: string;
   status: 'Lunas' | 'Belum Lunas';
   nominal?: number;
+  dibayar?: number;
   jenisBiaya?: string;
   // Riwayat/status notifikasi penagihan terakhir (ditulis oleh API /api/notifikasi/tagihan)
   notifikasiTagihan?: {
@@ -105,11 +107,13 @@ const toDate = (value: DateLike): Date | null => {
 export default function PenagihanPage() {
   // --- STATE MANAGEMENT ---
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
-  const [tagihanList, setTagihanList] = useState<Tagihan[]>([]);
+  const [tagihanRealtime, setTagihanRealtime] = useState<Tagihan[]>([]);
+  // Tagihan untuk periode (bulan+tahun) terpilih, diambil penuh tanpa batas 500 dokumen
+  const [tagihanPeriodeList, setTagihanPeriodeList] = useState<Tagihan[]>([]);
   const [cabangList, setCabangList] = useState<Cabang[]>([]);
   const [kelasList, setKelasList] = useState<Kelas[]>([]);
   const [jenisBiayaList, setJenisBiayaList] = useState<JenisBiaya[]>([]);
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Filter State
@@ -134,23 +138,50 @@ export default function PenagihanPage() {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [sendingTagihanId, setSendingTagihanId] = useState<string | null>(null);
 
+  // Gabungkan hasil query per periode (sumber utama status & total) dengan data
+  // realtime (untuk status notifikasi terbaru). Dokumen realtime yang periode-nya
+  // sudah tercakup di tagihanPeriodeList tidak ikut diduplikasi.
+  const tagihanGabungan = useMemo(() => {
+    const hasil = new Map<string, Tagihan>();
+    tagihanPeriodeList.forEach(t => hasil.set(t.id, t));
+    tagihanRealtime.forEach(t => {
+      if (!hasil.has(t.id) && t.bulan === filterBulan && t.tahun === filterTahun) {
+        hasil.set(t.id, t);
+      }
+    });
+    return Array.from(hasil.values());
+  }, [tagihanPeriodeList, tagihanRealtime, filterBulan, filterTahun]);
+
   // Tagihan pada periode (bulan/tahun) terpilih, mengikuti filter "Hanya SPP"
+  // Sumber data: query per periode (utama) + listener realtime (notifikasi).
   const tagihanPeriode = useMemo(() => {
-    return tagihanList.filter(t => {
+    return tagihanGabungan.filter(t => {
       if (t.bulan !== filterBulan || t.tahun !== filterTahun) return false;
       if (hanyaSPP && !isTagihanSPP(t)) return false;
       return true;
     });
-  }, [tagihanList, filterBulan, filterTahun, hanyaSPP]);
+  }, [tagihanGabungan, filterBulan, filterTahun, hanyaSPP]);
 
-  // Peta siswaId -> tagihan sesuai filter bulan/tahun yang dipilih
+  // Peta siswaId -> daftar SEMUA tagihan siswa pada periode terpilih.
+  // Satu periode bisa berisi beberapa tagihan (mis. SPP + Kegiatan + Uang Gedung),
+  // jadi jangan hanya menyimpan satu tagihan per siswa.
   const tagihanBySiswa = useMemo(() => {
-    const map: Record<string, Tagihan | undefined> = {};
+    const map: Record<string, Tagihan[]> = {};
     tagihanPeriode.forEach(t => {
-      map[t.siswaId] = t;
+      if (!map[t.siswaId]) map[t.siswaId] = [];
+      map[t.siswaId].push(t);
     });
     return map;
   }, [tagihanPeriode]);
+
+  // Tagihan yang dipakai untuk status/ringkasan/notifikasi siswa:
+  // - prioritas: tagihan yang masih ada sisa pembayaran (nominal - dibayar > 0)
+  // - jika semua sudah lunas: tagihan pertama (agar kolom "Terkirim" tetap tampil)
+  const getTagihanUtama = (siswaId: string): Tagihan | undefined => {
+    const list = tagihanBySiswa[siswaId];
+    if (!list || list.length === 0) return undefined;
+    return list.find(t => (t.nominal || 0) - (t.dibayar || 0) > 0) || list[0];
+  };
 
   // Ringkasan sesuai filter: jumlah siswa & total nominal tagihan
   const formatCurrency = (value: number) => {
@@ -158,44 +189,57 @@ export default function PenagihanPage() {
   };
   const ringkasan = useMemo(() => {
     const jumlahSiswa = filteredSiswaList.length;
-    // Total nominal tagihan dari siswa yang tampil (sesuai filter) untuk periode terpilih
+    // Total nominal = jumlahkan SEMUA tagihan (per jenis biaya) milik siswa yang
+    // tampil, bukan hanya satu tagihan per siswa.
     let totalNominal = 0;
     filteredSiswaList.forEach(s => {
-      const t = tagihanBySiswa[s.id];
-      if (t && t.nominal) totalNominal += t.nominal;
+      const list = tagihanBySiswa[s.id];
+      if (list) list.forEach(t => { totalNominal += t.nominal || 0; });
     });
-    return { jumlahSiswa, totalNominal };
+    // Sisa tagihan belum dibayar (nominal - dibayar) untuk periode & siswa terpilih
+    let totalSisa = 0;
+    filteredSiswaList.forEach(s => {
+      const list = tagihanBySiswa[s.id];
+      if (list) list.forEach(t => { totalSisa += Math.max((t.nominal || 0) - (t.dibayar || 0), 0); });
+    });
+    return { jumlahSiswa, totalNominal, totalSisa };
   }, [filteredSiswaList, tagihanBySiswa]);
 
   // --- KIRIM NOTIFIKASI TAGIHAN ---
   const handleKirimTagihan = async (siswaId: string) => {
-    // Cari tagihan siswa yang sesuai filter bulan/tahun dan belum lunas
-    const tagihan = tagihanList.find(t =>
-      t.siswaId === siswaId &&
-      t.bulan === filterBulan &&
-      t.tahun === filterTahun
+    // Kirim untuk tagihan periode terpilih yang masih ada sisa pembayaran.
+    // Dulu hanya tagihan pertama yang diambil, sehingga tagihan lain pada
+    // periode yang sama (mis. Kegiatan) tidak pernah tertagih.
+    const daftarTagihan = (tagihanBySiswa[siswaId] || []).filter(
+      t => (t.nominal || 0) - (t.dibayar || 0) > 0
     );
 
-    if (!tagihan) {
-      alert(`Tidak ada tagihan untuk ${filterBulan} ${filterTahun}.`);
+    if (daftarTagihan.length === 0) {
+      alert(`Tidak ada tagihan belum lunas untuk ${filterBulan} ${filterTahun}.`);
       return;
     }
 
-    setSendingTagihanId(tagihan.id);
+    setSendingTagihanId(daftarTagihan[0].id);
+    const gagal: string[] = [];
     try {
-      const response = await fetch('/api/notifikasi/tagihan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tagihanId: tagihan.id }),
-      });
-      const data = await response.json();
+      for (const tagihan of daftarTagihan) {
+        const response = await fetch('/api/notifikasi/tagihan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tagihanId: tagihan.id }),
+        });
+        const data = await response.json();
+        if (data.error || data.skipped) {
+          gagal.push(`${tagihan.jenisBiaya || tagihan.id}: ${data.error || data.reason || 'dilewati'}`);
+        }
+      }
 
-      if (data.skipped) {
-        alert(`Notifikasi dilewati: ${data.reason}`);
-      } else if (data.sent) {
-        alert('Notifikasi tagihan berhasil dikirim ke WhatsApp siswa.');
-      } else if (data.error) {
-        alert(`Gagal mengirim: ${data.error}`);
+      if (gagal.length === 0) {
+        alert(`Notifikasi tagihan (${daftarTagihan.length} tagihan) berhasil dikirim ke WhatsApp siswa.`);
+      } else if (gagal.length === daftarTagihan.length) {
+        alert(`Gagal mengirim notifikasi:\n${gagal.join('\n')}`);
+      } else {
+        alert(`Sebagian notifikasi terkirim. Gagal:\n${gagal.join('\n')}`);
       }
     } catch (error) {
       console.error('Error mengirim notifikasi tagihan:', error);
@@ -272,9 +316,9 @@ export default function PenagihanPage() {
   // Listener real-time tagihan_siswa:
   // - status pembayaran ter-update otomatis
   // - kolom "Terkirim" ter-update tepat setelah notifikasi penagihan dikirim
-  // PENTING: dulu query ini tanpa `limit`, sehingga setiap perubahan satu tagihan
-  // membuat Firestore membaca ulang SELURUH koleksi tagihan_siswa (penyebab
-  // loading lama + "Quota exceeded"). Sekarang dibatasi 2 tahun terakhir.
+  // Query dibatasi 2 tahun terakhir. Listener ini dipakai HANYA untuk kolom
+  // "Terkirim"; data status & total tagihan diambil terpisah per periode
+  // (lihat useEffect di bawah) supaya tidak dipotong batas dokumen.
   const TAGIHAN_WINDOW_YEARS = 2;
   useEffect(() => {
     if (!currentUser) return;
@@ -287,7 +331,7 @@ export default function PenagihanPage() {
         limit(DEFAULT_PAGE_SIZE)
       ),
       (snapshot) => {
-        setTagihanList(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Tagihan)));
+        setTagihanRealtime(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Tagihan)));
       },
       (error) => {
         console.error("Error listening to tagihan_siswa:", error);
@@ -295,6 +339,37 @@ export default function PenagihanPage() {
     );
     return () => unsubscribe();
   }, [currentUser]);
+
+  // Data tagihan TEPAT untuk periode terpilih (bulan + tahun).
+  // Listener realtime di atas memakai `limit(DEFAULT_PAGE_SIZE)` dan hanya
+  // mengambil 2 tahun terakhir, sehingga bisa terpotong dan membuat tagihan
+  // siswa hilang dari total. Query di bawah difilter per periode sehingga
+  // jumlah dokumennya kecil dan tidak terkena batas itu.
+  useEffect(() => {
+    if (!currentUser) return;
+
+    let cancelled = false;
+    const fetchTagihanPeriode = async () => {
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, "tagihan_siswa"),
+            where("tahun", "==", filterTahun),
+            where("bulan", "==", filterBulan),
+            limit(MASTER_MAX)
+          )
+        );
+        if (cancelled) return;
+        setTagihanPeriodeList(snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Tagihan)));
+      } catch (error) {
+        console.error("Error fetching tagihan periode:", error);
+        if (!cancelled) setTagihanPeriodeList([]);
+      }
+    };
+
+    fetchTagihanPeriode();
+    return () => { cancelled = true; };
+  }, [currentUser, filterBulan, filterTahun]);
 
   // --- FILTERING LOGIC ---
   useEffect(() => {
@@ -310,11 +385,10 @@ export default function PenagihanPage() {
   }, [filterCabang, cabangList, kelasList]);
 
   useEffect(() => {
-    // Proses siswa untuk menambahkan status pembayaran (berdasarkan tagihan periode + filter SPP)
+    // Proses siswa untuk menambahkan status pembayaran (berdasarkan SEMUA tagihan periode + filter SPP)
     const siswaWithStatus: SiswaWithStatus[] = siswaList.map(siswa => {
-      const hasUnpaidBill = tagihanPeriode.some(tagihan =>
-        tagihan.siswaId === siswa.id &&
-        tagihan.status === 'Belum Lunas'
+      const hasUnpaidBill = (tagihanBySiswa[siswa.id] || []).some(
+        tagihan => (tagihan.nominal || 0) - (tagihan.dibayar || 0) > 0
       );
       return {
         ...siswa,
@@ -354,7 +428,7 @@ export default function PenagihanPage() {
     }
 
     setFilteredSiswaList(filtered);
-  }, [filterCabang, filterKelas, tagihanPeriode, searchTerm, statusFilter, siswaList, cabangList, kelasList]);
+  }, [filterCabang, filterKelas, tagihanBySiswa, searchTerm, statusFilter, siswaList, cabangList, kelasList]);
 
   // Reset ke halaman 1 saat filter/data berubah
   useEffect(() => {
@@ -459,6 +533,9 @@ export default function PenagihanPage() {
               <span className="text-gray-500">
                 Total Tagihan: <span className="font-bold text-green-700">{formatCurrency(ringkasan.totalNominal)}</span>
               </span>
+              <span className="text-gray-500">
+                Sisa: <span className="font-bold text-red-600">{formatCurrency(ringkasan.totalSisa)}</span>
+              </span>
             </div>
           </div>
           <div className="relative">
@@ -522,7 +599,7 @@ export default function PenagihanPage() {
                           className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
                           title="Kirim Notifikasi Tagihan via WhatsApp"
                         >
-                          {sendingTagihanId === tagihanBySiswa[siswa.id]?.id
+                          {sendingTagihanId === getTagihanUtama(siswa.id)?.id
                             ? <Loader2 className="w-4 h-4 animate-spin" />
                             : <Send className="w-4 h-4" />}
                         </button>
@@ -530,7 +607,7 @@ export default function PenagihanPage() {
                     </td>
                     <td className="p-4">
                       {(() => {
-                        const notif = tagihanBySiswa[siswa.id]?.notifikasiTagihan;
+                        const notif = getTagihanUtama(siswa.id)?.notifikasiTagihan;
                         const sentAt = toDate(notif?.sentAt as DateLike);
                         if (!sentAt) {
                           return <span className="text-xs text-gray-400">Belum dikirim</span>;
