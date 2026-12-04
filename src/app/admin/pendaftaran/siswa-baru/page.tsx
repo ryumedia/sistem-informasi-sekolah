@@ -3,13 +3,24 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { db } from '@/lib/firebase';
-import { collection, query, orderBy, limit, getDocs, getDocsFromCache, deleteDoc, doc, updateDoc, Timestamp } from 'firebase/firestore';
+import {
+  collection,
+  query,
+  orderBy,
+  limit,
+  getDocs,
+  getDocsFromCache,
+  deleteDoc,
+  doc,
+  updateDoc,
+  Timestamp,
+} from 'firebase/firestore';
 import { Loader2, Eye, Edit, Trash2, X, Filter, RotateCcw, UserPlus, ReceiptText, Download } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
 import { id as localeId } from 'date-fns/locale';
 import { useLokasiKepalaSekolah, normalizeLokasi } from '@/hooks/useLokasiKepalaSekolah';
-import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
+import { DEFAULT_PAGE_SIZE, MASTER_MAX, getDocsFromServerOrTimeout, isCacheComplete, isUnreachableError } from '@/lib/firestoreQuery';
 
 interface SiswaBaruDetail {
   id: string;
@@ -75,36 +86,72 @@ export default function SiswaBaruPage() {
     let cancelled = false;
     const q = query(collection(db, "siswa_baru_registrations"), orderBy("createdAt", "desc"), limit(DEFAULT_PAGE_SIZE));
 
+    const toList = (snapshot: { docs: { id: string; data: () => unknown }[] }) =>
+      snapshot.docs.map((docSnap) => ({
+        id: docSnap.id,
+        ...(docSnap.data() as object),
+      } as SiswaBaruDetail));
+
     const fetchData = async () => {
-      // Coba dari cache dulu (instan & tanpa biaya baca), lalu dari server bila
-      // cache kosong/gagal. Dulu: 3 request berurutan + cache (memperlambat load
-      // dan menghabiskan kuota saat server sedang membatasi permintaan).
-      const fetchAttempts = [getDocsFromCache, getDocs];
-      for (let attempt = 0; attempt < fetchAttempts.length; attempt++) {
-        const fromCache = attempt === 0;
-        try {
-          const snapshot = await fetchAttempts[attempt](q);
-          if (cancelled) return;
-          const list = snapshot.docs.map(doc => ({
-            id: doc.id,
-            ...doc.data()
-          } as SiswaBaruDetail));
-          if (fromCache && list.length === 0) continue;
-          setRegistrations(list);
-          setIsOfflineData(fromCache);
+      // Cache lokal: tampil instan tanpa biaya baca, tetapi HANYA dilewati ke server
+      // bila cache sudah lengkap. Dulu hasil cache selalu dianggap offline
+      // (`setIsOfflineData(fromCache)`) sehingga peringatan "Koneksi terputus"
+      // muncul di setiap kunjungan, dan bila cache kosong halaman berputar
+      // selamanya karena `getDocs` menggantung saat jaringan mati tanpa respons.
+      let cachedSnapshot: Awaited<ReturnType<typeof getDocsFromCache>> | null = null;
+      try {
+        const cached = await getDocsFromCache(q);
+        if (cancelled) return;
+        if (cached.docs.length > 0) {
+          cachedSnapshot = cached;
+          setRegistrations(toList(cached));
           setLoading(false);
-          return;
-        } catch (error) {
-          if (cancelled) return;
-          console.error(`Error fetching new student registrations (percobaan ${attempt + 1}):`, error);
-          // Tunggu sebentar sebelum mencoba paksa dari server (backoff sederhana)
-          if (attempt < fetchAttempts.length - 1) {
-            await new Promise(res => setTimeout(res, 1500 * (attempt + 1)));
-            continue;
-          }
-          setLoading(false);
-          alert("Gagal memuat data pendaftar siswa baru. Periksa koneksi internet Anda, lalu coba muat ulang halaman.");
+          setIsOfflineData(false);
+          if (isCacheComplete(cached)) return; // sudah data terbaru dari server
         }
+      } catch {
+        // Cache kosong / tidak tersedia: lanjut ke server.
+      }
+
+      // Server: selalu dicek (dengan batas waktu) agar data yang tampil terbaru.
+      try {
+        const snapshot = await getDocsFromServerOrTimeout(q);
+        if (cancelled) return;
+        setRegistrations(toList(snapshot));
+        setIsOfflineData(false);
+        setLoading(false);
+        return;
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Error fetching new student registrations (server):", error);
+        setLoading(false);
+
+        // Server tidak terjangkau (offline / timeout): tampilkan data tersimpan
+        // dan beri tahu pengguna bahwa datanya mungkin belum terbaru.
+        if (isUnreachableError(error)) {
+          if (!cachedSnapshot) {
+            const offline = await getDocsFromCache(q).catch(() => null);
+            if (cancelled) return;
+            if (offline && offline.docs.length > 0) setRegistrations(toList(offline));
+          }
+          setIsOfflineData(true);
+          return;
+        }
+
+        // Error lain (mis. index `createdAt desc` belum dibuat): coba tanpa urutan.
+        try {
+          const fallback = await getDocsFromServerOrTimeout(
+            query(collection(db, "siswa_baru_registrations"), limit(DEFAULT_PAGE_SIZE))
+          );
+          if (cancelled) return;
+          setRegistrations(toList(fallback));
+          setIsOfflineData(false);
+          return;
+        } catch (fallbackError) {
+          console.error("Error fetching new student registrations (fallback):", fallbackError);
+        }
+
+        setIsOfflineData(true);
       }
     };
     fetchData();
