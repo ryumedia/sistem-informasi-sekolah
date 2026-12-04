@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { db, auth } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import {
@@ -88,6 +88,13 @@ interface KriteriaNilai {
   nilai: number;
 }
 
+// Kelas dianggap milik guru jika ia terdaftar sebagai guru kelas ATAU asisten guru.
+// Diutamakan ID guru; nama dipakai sebagai fallback untuk kelas data lama.
+const isKelasMilikGuru = (k: Kelas, nama?: string, guruId?: string) => {
+  if (guruId && (k.guruKelasIds?.includes(guruId) || k.asistenGuruIds?.includes(guruId))) return true;
+  return !!nama && (!!k.guruKelas?.includes(nama) || !!k.asistenGuru?.includes(nama));
+};
+
 export default function NilaiTrilogiPage() {
   // --- State Data Utama ---
   const [dataList, setDataList] = useState<NilaiTrilogi[]>([]);
@@ -122,7 +129,20 @@ export default function NilaiTrilogiPage() {
   // --- User Role State ---
   const [userRole, setUserRole] = useState<string>("");
   const [userCabangId, setUserCabangId] = useState<string>("");
-  const [userKelasId, setUserKelasId] = useState<string>("");
+  // Nama & ID guru login (untuk mencocokkan penugasan kelas pada data kelas)
+  const [guruNama, setGuruNama] = useState<string>("");
+  const [guruId, setGuruId] = useState<string>("");
+
+  // Guru bisa mengampu lebih dari satu kelas -> sediakan daftar semua kelas miliknya
+  const kelasMilikGuru = useMemo(
+    () =>
+      isGuruRole(userRole)
+        ? filterKelasList.filter((k) => isKelasMilikGuru(k, guruNama, guruId))
+        : [],
+    [filterKelasList, userRole, guruNama, guruId]
+  );
+  // Jika guru hanya punya 1 kelas, dropdown kelas dikunci
+  const isKelasLocked = isGuruRole(userRole) && kelasMilikGuru.length <= 1;
 
   const [form, setForm] = useState({
     tanggal: new Date().toISOString().split("T")[0],
@@ -221,25 +241,23 @@ export default function NilaiTrilogiPage() {
                 const classes = snapKelas.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Kelas[];
                 setFilterKelasList(classes);
 
-                // 2. If Guru, Set Kelas
+                // 2. Jika Guru, batasi daftar kelas ke kelas yang diampu.
+                // Guru dengan banyak kelas tetap bisa memilih lewat dropdown.
                 if (isGuruRole(role)) {
                   const guruName = userData.nama;
                   const guruIdLogin = querySnapshot.docs[0].id;
-                  // Kelas milik guru = sebagai guru kelas maupun asisten guru.
-                  // ID guru diutamakan; nama dipakai sebagai fallback untuk data kelas lama.
-                  const foundKelas = classes.find(k =>
-                    (guruIdLogin && (k.guruKelasIds?.includes(guruIdLogin) || k.asistenGuruIds?.includes(guruIdLogin))) ||
-                    (guruName && (!!k.guruKelas?.includes(guruName) || !!k.asistenGuru?.includes(guruName)))
-                  );
-                  
-                  if (foundKelas) {
-                    setFilterKelas(foundKelas.id);
-                    setUserKelasId(foundKelas.id);
+                  setGuruNama(guruName || "");
+                  setGuruId(guruIdLogin);
+
+                  const kelasGuru = classes.filter(k => isKelasMilikGuru(k, guruName, guruIdLogin));
+                  // Jika hanya 1 kelas, langsung pilih kelas tersebut
+                  if (kelasGuru.length === 1) {
+                    setFilterKelas(kelasGuru[0].id);
 
                     // Fetch Siswa for this Kelas (for Filter Dropdown)
                     const qSiswa = query(
                       collection(db, "siswa"), 
-                      where("kelas", "==", foundKelas.namaKelas),
+                      where("kelas", "==", kelasGuru[0].namaKelas),
                       where("cabang", "==", userCabangName)
                     );
                     const snapSiswa = await getDocs(qSiswa);
@@ -276,7 +294,9 @@ export default function NilaiTrilogiPage() {
     if (selectedCabangId && selectedCabang) {
       const qKelas = query(collection(db, "kelas"), where("cabang", "==", selectedCabang.nama));
       const snapKelas = await getDocs(qKelas);
-      setKelasList(snapKelas.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Kelas[]);
+      const classes = snapKelas.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Kelas[];
+      // Guru hanya boleh memilih kelas yang diampu
+      setKelasList(isGuruRole(userRole) ? classes.filter(k => isKelasMilikGuru(k, guruNama, guruId)) : classes);
     } else {
       setKelasList([]);
     }
@@ -392,7 +412,8 @@ export default function NilaiTrilogiPage() {
       if (selectedCabang) {
         const qKelas = query(collection(db, "kelas"), where("cabang", "==", selectedCabang.nama));
         const snapKelas = await getDocs(qKelas);
-        setFilterKelasList(snapKelas.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Kelas[]);
+        const classes = snapKelas.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Kelas[];
+        setFilterKelasList(isGuruRole(userRole) ? classes.filter(k => isKelasMilikGuru(k, guruNama, guruId)) : classes);
       }
     }
   };
@@ -423,7 +444,16 @@ export default function NilaiTrilogiPage() {
     const matchKelas = filterKelas ? item.kelasId === filterKelas : true;
     const matchSiswa = filterSiswa ? item.siswaId === filterSiswa : true;
     const matchSemester = filterSemester ? item.semesterId === filterSemester : true;
-    return matchCabang && matchKelas && matchSiswa && matchSemester;
+
+    // Guru: tabel hanya menampilkan data kelas miliknya.
+    // Jika belum ada kelas yang terdeteksi, jangan tampilkan data apa pun.
+    let matchGuruKelas = true;
+    if (isGuruRole(userRole)) {
+      const kelasIdsMilik = kelasMilikGuru.map((k) => k.id);
+      matchGuruKelas = kelasIdsMilik.length > 0 && kelasIdsMilik.includes(item.kelasId);
+    }
+
+    return matchCabang && matchKelas && matchSiswa && matchSemester && matchGuruKelas;
   });
 
   // --- CRUD Operations ---
@@ -475,20 +505,30 @@ export default function NilaiTrilogiPage() {
     const defaultSem = semesterList.find((s) => s.isDefault);
     
     // Prepare initial values based on Role
-    let initialCabangId = userCabangId || "";
-    let initialCabangName = cabangList.find(c => c.id === userCabangId)?.nama || "";
-    let initialKelasId = userKelasId || "";
+    const initialCabangId = userCabangId || "";
+    const initialCabangName = cabangList.find(c => c.id === userCabangId)?.nama || "";
+    // Untuk guru dengan banyak kelas: biarkan kosong agar guru memilih sendiri
+    let initialKelasId = "";
     let initialKelasName = "";
 
     // If User is Guru/KS, we need to populate the dropdowns for the form immediately
     if (initialCabangId) {
        const qKelas = query(collection(db, "kelas"), where("cabang", "==", initialCabangName));
        const snapKelas = await getDocs(qKelas);
-       const classes = snapKelas.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Kelas[];
-       setKelasList(classes);
+       const allClasses = snapKelas.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Kelas[];
+       const allowedClasses = isGuruRole(userRole)
+         ? allClasses.filter(k => isKelasMilikGuru(k, guruNama, guruId))
+         : allClasses;
+       setKelasList(allowedClasses);
+
+       // Guru dengan tepat 1 kelas: langsung pilih kelas tersebut
+       if (isGuruRole(userRole) && allowedClasses.length === 1) {
+         initialKelasId = allowedClasses[0].id;
+         initialKelasName = allowedClasses[0].namaKelas;
+       }
 
        if (initialKelasId) {
-         const foundKelas = classes.find(k => k.id === initialKelasId);
+         const foundKelas = allowedClasses.find(k => k.id === initialKelasId);
          initialKelasName = foundKelas?.namaKelas || "";
          
          // Fetch Siswa
@@ -544,11 +584,11 @@ export default function NilaiTrilogiPage() {
     if (item.namaCabang) {
       const qKelas = query(collection(db, "kelas"), where("cabang", "==", item.namaCabang));
       const snapKelas = await getDocs(qKelas);
-      const classes = snapKelas.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Kelas[];
-      setKelasList(classes);
+      const allClasses = snapKelas.docs.map((d) => ({ id: d.id, ...d.data() })) as unknown as Kelas[];
+      setKelasList(isGuruRole(userRole) ? allClasses.filter(k => isKelasMilikGuru(k, guruNama, guruId)) : allClasses);
 
       // Filter Sub Trilogi based on the Class's Jenjang and the item's semester
-      const currentClass = classes.find(c => c.id === item.kelasId);
+      const currentClass = allClasses.find(c => c.id === item.kelasId);
       if (currentClass?.jenjangKelas) {
         const filteredSubs = masterSubTrilogiList.filter(s => 
           s.jenjangKelas === currentClass.jenjangKelas && s.periode === item.semesterId
@@ -606,13 +646,13 @@ export default function NilaiTrilogiPage() {
         </select>
 
         <select
-          className="border rounded-lg p-2 text-sm bg-white outline-none focus:ring-2 focus:ring-[#581c87]"
+          className={`border rounded-lg p-2 text-sm bg-white outline-none focus:ring-2 focus:ring-[#581c87] ${isKelasLocked ? "bg-gray-100 cursor-not-allowed" : ""}`}
           value={filterKelas}
           onChange={handleFilterKelasChange}
-          disabled={!filterCabang || isGuruRole(userRole)}
+          disabled={!filterCabang || isKelasLocked}
         >
-          <option value="">Semua Kelas</option>
-          {filterKelasList.map((k) => (
+          <option value="">{isGuruRole(userRole) ? (isKelasLocked ? "Semua Kelas" : "Pilih Kelas") : "Semua Kelas"}</option>
+          {(isGuruRole(userRole) ? kelasMilikGuru : filterKelasList).map((k) => (
             <option key={k.id} value={k.id}>{k.namaKelas}</option>
           ))}
         </select>
@@ -756,10 +796,10 @@ export default function NilaiTrilogiPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-1">Kelas</label>
                   <select 
                     required 
-                    className={`w-full border rounded-lg p-2 bg-white focus:ring-2 focus:ring-[#581c87] outline-none ${isGuruRole(userRole) ? "bg-gray-100 cursor-not-allowed" : ""}`}
+                    className={`w-full border rounded-lg p-2 bg-white focus:ring-2 focus:ring-[#581c87] outline-none ${isKelasLocked ? "bg-gray-100 cursor-not-allowed" : ""}`}
                     value={form.kelasId}
                     onChange={handleKelasChange}
-                    disabled={!form.cabangId || isGuruRole(userRole)}
+                    disabled={!form.cabangId || isKelasLocked}
                   >
                     <option value="">Pilih Kelas</option>
                     {kelasList.map(k => (
