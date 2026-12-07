@@ -180,8 +180,17 @@ export default function DaftarAcaraPage() {
       const pesertaSnap = await getDoc(pesertaRef);
 
       if (pesertaSnap.exists()) {
-        await playScanSound('error');
-        alert(`Peserta sudah melakukan check-in sebelumnya pada pukul ${format(pesertaSnap.data().checkInTime.toDate(), 'HH:mm:ss')}.`);
+        const existing = pesertaSnap.data();
+        // Sudah terdaftar tapi belum check-in (checkInTime null) -> isi waktunya
+        if (existing.checkInTime) {
+          await playScanSound('error');
+          alert(`Peserta sudah melakukan check-in sebelumnya pada pukul ${format(existing.checkInTime.toDate(), 'HH:mm:ss')}.`);
+          return;
+        }
+
+        await updateDoc(pesertaRef, { checkInTime: serverTimestamp() });
+        await playScanSound('success');
+        alert(`Check-in berhasil!\n\nNama: ${existing.nama}\nRole: ${existing.role}\nCabang: ${existing.cabang || 'Tidak ada'}`);
         return;
       }
 

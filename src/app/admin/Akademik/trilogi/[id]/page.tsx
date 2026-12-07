@@ -17,6 +17,8 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { ArrowLeft, Pencil, Trash2, Loader2, Plus, X, Minus } from "lucide-react";
+import { useUser } from "@/contexts/UserContext";
+import { normalizeRole } from "@/lib/roles";
 
 interface TrilogiGroup {
   id: string;
@@ -66,6 +68,11 @@ export default function KelolaSubTrilogiPage() {
   const params = useParams();
   const router = useRouter();
   const groupId = params.id as string;
+  const { userData } = useUser();
+
+  // Hanya Admin yang boleh membuka/menutup kolom Aksi
+  const isAdmin = normalizeRole(userData?.role) === "Admin";
+  const [isAksiTerbuka, setIsAksiTerbuka] = useState(false);
 
   const [selectedGroup, setSelectedGroup] = useState<TrilogiGroup | null>(null);
   const [subTrilogiList, setSubTrilogiList] = useState<SubTrilogi[]>([]);
@@ -291,12 +298,28 @@ export default function KelolaSubTrilogiPage() {
           <h1 className="text-2xl font-bold text-gray-800">Daftar Sub Trilogi</h1>
           <p className="text-gray-600">Trilogi: {selectedGroup?.nama || "Memuat..."}</p>
         </div>
-        <button
-          onClick={() => openSubModal()}
-          className="bg-[#581c87] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#45156b] transition shrink-0"
-        >
-          <Plus className="w-4 h-4" /> Tambah Sub Trilogi
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {isAdmin && (
+            <button
+              onClick={() => setIsAksiTerbuka((prev) => !prev)}
+              className={`px-4 py-2 rounded-lg flex items-center gap-2 border transition ${
+                isAksiTerbuka
+                  ? "bg-red-50 text-red-700 border-red-200 hover:bg-red-100"
+                  : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
+              }`}
+              title={isAksiTerbuka ? "Sembunyikan kolom Aksi" : "Tampilkan kolom Aksi"}
+            >
+              {isAksiTerbuka ? <X className="w-4 h-4" /> : <Pencil className="w-4 h-4" />}
+              {isAksiTerbuka ? "Tutup Aksi" : "Buka Aksi"}
+            </button>
+          )}
+          <button
+            onClick={() => openSubModal()}
+            className="bg-[#581c87] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#45156b] transition shrink-0"
+          >
+            <Plus className="w-4 h-4" /> Tambah Sub Trilogi
+          </button>
+        </div>
       </div>
 
       {/* Filter */}
@@ -367,19 +390,19 @@ export default function KelolaSubTrilogiPage() {
                 <th className="p-3 w-48">Habit</th>
                 <th className="p-3">Deskripsi Sub Trilogi</th>
                 <th className="p-3 w-40">Semester</th>
-                <th className="p-3 w-24 text-center">Aksi</th>
+                {isAksiTerbuka && <th className="p-3 w-24 text-center">Aksi</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loadingSubs ? (
                 <tr>
-                  <td colSpan={6} className="p-6 text-center">
+                  <td colSpan={isAksiTerbuka ? 6 : 5} className="p-6 text-center">
                     <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#581c87]" />
                   </td>
                 </tr>
               ) : filteredSubs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-6 text-center text-gray-500">
+                  <td colSpan={isAksiTerbuka ? 6 : 5} className="p-6 text-center text-gray-500">
                     {subTrilogiList.length === 0
                       ? "Belum ada sub trilogi untuk trilogi ini."
                       : "Tidak ada sub trilogi yang sesuai dengan filter."}
@@ -393,22 +416,24 @@ export default function KelolaSubTrilogiPage() {
                     <td className="p-3 text-gray-600 text-xs">{item.habit}</td>
                     <td className="p-3">{item.deskripsi}</td>
                     <td className="p-3">{periodeMap.get(item.periode) || "N/A"}</td>
-                    <td className="p-3 flex justify-center gap-2">
-                      <button
-                        onClick={() => openSubModal(item)}
-                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded transition"
-                        title="Edit"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteSub(item.id)}
-                        className="p-1.5 text-red-600 hover:bg-red-50 rounded transition"
-                        title="Hapus"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
+                    {isAksiTerbuka && (
+                      <td className="p-3 flex justify-center gap-2">
+                        <button
+                          onClick={() => openSubModal(item)}
+                          className="p-1.5 text-blue-600 hover:bg-blue-50 rounded transition"
+                          title="Edit"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteSub(item.id)}
+                          className="p-1.5 text-red-600 hover:bg-red-50 rounded transition"
+                          title="Hapus"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}

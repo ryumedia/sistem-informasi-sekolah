@@ -17,6 +17,8 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { ArrowLeft, Pencil, Trash2, Loader2, Plus, X, Minus } from "lucide-react";
+import { useUser } from "@/contexts/UserContext";
+import { normalizeRole } from "@/lib/roles";
 
 interface KelompokUsia {
   id: string;
@@ -62,6 +64,11 @@ export default function KelolaPerkembanganPage() {
   const params = useParams();
   const router = useRouter();
   const ageGroupId = params.id as string;
+  const { userData } = useUser();
+
+  // Hanya Admin yang boleh membuka/menutup kolom Aksi
+  const isAdmin = normalizeRole(userData?.role) === "Admin";
+  const [isAksiTerbuka, setIsAksiTerbuka] = useState(false);
 
   const [selectedAgeGroup, setSelectedAgeGroup] = useState<KelompokUsia | null>(null);
   const [details, setDetails] = useState<TahapPerkembangan[]>([]);
@@ -271,12 +278,28 @@ export default function KelolaPerkembanganPage() {
             Kelompok Usia: {selectedAgeGroup?.usia || "Memuat..."}
           </p>
         </div>
-        <button
-          onClick={() => openDetailModal()}
-          className="bg-[#581c87] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#45156b] transition shrink-0"
-        >
-          <Plus className="w-4 h-4" /> Tambah Item
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {isAdmin && (
+            <button
+              onClick={() => setIsAksiTerbuka((prev) => !prev)}
+              className={`px-4 py-2 rounded-lg flex items-center gap-2 border transition ${
+                isAksiTerbuka
+                  ? "bg-red-50 text-red-700 border-red-200 hover:bg-red-100"
+                  : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
+              }`}
+              title={isAksiTerbuka ? "Sembunyikan kolom Aksi" : "Tampilkan kolom Aksi"}
+            >
+              {isAksiTerbuka ? <X className="w-4 h-4" /> : <Pencil className="w-4 h-4" />}
+              {isAksiTerbuka ? "Tutup Aksi" : "Buka Aksi"}
+            </button>
+          )}
+          <button
+            onClick={() => openDetailModal()}
+            className="bg-[#581c87] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#45156b] transition shrink-0"
+          >
+            <Plus className="w-4 h-4" /> Tambah Item
+          </button>
+        </div>
       </div>
 
       {/* Filter */}
@@ -332,19 +355,19 @@ export default function KelolaPerkembanganPage() {
                 <th className="p-3 w-40">Lingkup</th>
                 <th className="p-3">Deskripsi</th>
                 <th className="p-3 w-40">Semester</th>
-                <th className="p-3 w-24 text-center">Aksi</th>
+                {isAksiTerbuka && <th className="p-3 w-24 text-center">Aksi</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loadingDetails ? (
                 <tr>
-                  <td colSpan={5} className="p-6 text-center">
+                  <td colSpan={isAksiTerbuka ? 5 : 4} className="p-6 text-center">
                     <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#581c87]" />
                   </td>
                 </tr>
               ) : filteredDetails.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-6 text-center text-gray-500">
+                  <td colSpan={isAksiTerbuka ? 5 : 4} className="p-6 text-center text-gray-500">
                     {details.length === 0
                       ? "Belum ada item perkembangan untuk usia ini."
                       : "Tidak ada item yang sesuai dengan filter."}
@@ -357,22 +380,24 @@ export default function KelolaPerkembanganPage() {
                     <td className="p-3 font-medium">{item.lingkup}</td>
                     <td className="p-3">{item.deskripsi}</td>
                     <td className="p-3">{periodeMap.get(item.periode) || "N/A"}</td>
-                    <td className="p-3 flex justify-center gap-2">
-                      <button
-                        onClick={() => openDetailModal(item)}
-                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded transition"
-                        title="Edit"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteDetail(item.id)}
-                        className="p-1.5 text-red-600 hover:bg-red-50 rounded transition"
-                        title="Hapus"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
+                    {isAksiTerbuka && (
+                      <td className="p-3 flex justify-center gap-2">
+                        <button
+                          onClick={() => openDetailModal(item)}
+                          className="p-1.5 text-blue-600 hover:bg-blue-50 rounded transition"
+                          title="Edit"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteDetail(item.id)}
+                          className="p-1.5 text-red-600 hover:bg-red-50 rounded transition"
+                          title="Hapus"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
