@@ -246,12 +246,8 @@ export default function PengajuanPage() {
       newStatus = "Menunggu Direktur";
     } else if (item.status === "Menunggu Direktur") {
       if (!userRoles.includes("Direktur")) return alert("Hanya Direktur yang dapat menyetujui tahap ini.");
-      // LOGIKA BARU: Cek jenis pengajuan saat approval Direktur
-      if (item.jenisPengajuan === 'Realokasi') {
-        newStatus = "Disetujui (Realokasi)";
-      } else {
-        newStatus = "Disetujui";
-      }
+      // Cek jenis pengajuan saat approval Direktur (sama seperti handleBulkApprove)
+      newStatus = item.jenisPengajuan === 'Realokasi' ? "Disetujui (Realokasi)" : "Disetujui";
     } else {
       return;
     }
@@ -321,7 +317,7 @@ export default function PengajuanPage() {
         alert("Pengajuan yang sudah disetujui Kepala Sekolah hanya bisa dihapus oleh Kepala Sekolah atau Direktur.");
         return;
       }
-    } else if (item.status === "Disetujui") {
+    } else if (item.status === "Disetujui" || item.status === "Disetujui (Realokasi)") {
       if (!userRoles.includes("Direktur")) {
         alert("Pengajuan yang sudah disetujui Direktur hanya bisa dihapus oleh Direktur.");
         return;
@@ -343,7 +339,7 @@ export default function PengajuanPage() {
   // 7. Logic Edit
   const openEditModal = (item: Pengajuan) => {
     const userRoles = currentUser?.role || [];
-    if (item.status === 'Disetujui' && !userRoles.includes('Direktur')) {
+    if ((item.status === 'Disetujui' || item.status === 'Disetujui (Realokasi)') && !userRoles.includes('Direktur')) {
       alert("Hanya Direktur yang dapat mengubah pengajuan yang sudah disetujui.");
       return;
     }
@@ -360,14 +356,29 @@ export default function PengajuanPage() {
     });
   };
 
+  // Tentukan status approval yang sesuai dengan jenis pengajuan:
+  // - Disetujui <-> Disetujui (Realokasi) selalu diselaraskan dengan jenisPengajuan
+  // - Tahap menunggu (Menunggu KS / Menunggu Direktur) dibiarkan apa adanya
+  // - Ditolak dibiarkan apa adanya
+  const getSyncedStatus = (currentStatus: string, jenis: string): string => {
+    if (currentStatus === 'Ditolak') return currentStatus;
+    if (currentStatus === 'Menunggu KS' || currentStatus === 'Menunggu Direktur') return currentStatus;
+    if (currentStatus === 'Disetujui' || currentStatus === 'Disetujui (Realokasi)') {
+      return jenis === 'Realokasi' ? 'Disetujui (Realokasi)' : 'Disetujui';
+    }
+    return currentStatus;
+  };
+
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editItem) return;
     setSubmitting(true);
     try {
+      const syncedStatus = getSyncedStatus(editItem.status, editFormData.jenisPengajuan);
       await updateDoc(doc(db, "pengajuan", editItem.id), {
         ...editFormData,
         total: Number(editFormData.hargaSatuan) * Number(editFormData.qty),
+        status: syncedStatus,
       });
       alert("Data berhasil diperbarui!");
       setEditItem(null);

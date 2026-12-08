@@ -11,12 +11,14 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  setDoc,
+  onSnapshot,
   query,
   orderBy,
   where,
   limit,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { db, auth } from "@/lib/firebase";
 import { MASTER_MAX } from "@/lib/firestoreQuery";
 import { ArrowLeft, Pencil, Trash2, Loader2, Plus, X, Minus } from "lucide-react";
 import { useUser } from "@/contexts/UserContext";
@@ -63,7 +65,57 @@ export default function KelolaSubIndikatorPage() {
 
   // Hanya Admin yang boleh membuka/menutup kolom Aksi
   const isAdmin = normalizeRole(userData?.role) === "Admin";
+  // Status kolom Aksi disimpan GLOBAL di Firestore (dokumen trilogi_aksi/status)
+  // dan disinkronkan realtime ke SEMUA akun. Tujuannya: setiap user yang akan
+  // mengedit/menghapus daftar harus sepengetahuan & seizin Admin.
+  // Satu dokumen dipakai bersama oleh halaman trilogi, perkembangan, dan indikator.
+  const AKSI_EMPTY = "trilogi_aksi";
   const [isAksiTerbuka, setIsAksiTerbuka] = useState(false);
+  const [aksiLoaded, setAksiLoaded] = useState(false);
+  const [aksiBusy, setAksiBusy] = useState(false);
+
+  // Dengarkan perubahan status aksi secara realtime (semua akun ikut berubah)
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, AKSI_EMPTY, "status"),
+      (snap) => {
+        setIsAksiTerbuka(snap.exists() && snap.data().terbuka === true);
+        setAksiLoaded(true);
+      },
+      (error) => {
+        console.error("Error listening trilogi aksi status:", error);
+        setAksiLoaded(true);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  // Admin menekan tombol: tulis status baru ke Firestore, semua akun ikut.
+  const handleToggleAksi = async () => {
+    if (!isAdmin || aksiBusy) return;
+    const next = !isAksiTerbuka;
+    if (next && !confirm("Buka kolom Aksi? Semua user akan dapat mengedit/menghapus daftar ini.")) return;
+    setAksiBusy(true);
+    try {
+      await setDoc(
+        doc(db, AKSI_EMPTY, "status"),
+        {
+          terbuka: next,
+          updatedBy: userData?.nama || userData?.email || auth.currentUser?.email || "Admin",
+          updatedAt: new Date(),
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error("Error updating trilogi aksi status:", error);
+      alert("Gagal mengubah status kolom Aksi. Coba lagi.");
+    } finally {
+      setAksiBusy(false);
+    }
+  };
+
+  // Kolom Aksi tampil bila Admin sudah membukanya (berlaku untuk semua role)
+  const isAksiVisible = aksiLoaded && isAksiTerbuka;
 
   const [selectedGroup, setSelectedGroup] = useState<IndikatorGroup | null>(null);
   const [subIndikators, setSubIndikators] = useState<SubIndikator[]>([]);
@@ -265,8 +317,9 @@ export default function KelolaSubIndikatorPage() {
         <div className="flex items-center gap-2 shrink-0">
           {isAdmin && (
             <button
-              onClick={() => setIsAksiTerbuka((prev) => !prev)}
-              className={`px-4 py-2 rounded-lg flex items-center gap-2 border transition ${
+              onClick={handleToggleAksi}
+              disabled={aksiBusy}
+              className={`px-4 py-2 rounded-lg flex items-center gap-2 border transition disabled:opacity-50 disabled:cursor-not-allowed ${
                 isAksiTerbuka
                   ? "bg-red-50 text-red-700 border-red-200 hover:bg-red-100"
                   : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
@@ -277,6 +330,16 @@ export default function KelolaSubIndikatorPage() {
               {isAksiTerbuka ? "Tutup Aksi" : "Buka Aksi"}
             </button>
           )}
+          <span
+            className={`text-xs px-3 py-2 rounded-lg border ${
+              isAksiVisible
+                ? "bg-sky-50 text-sky-700 border-sky-200"
+                : "bg-gray-50 text-gray-500 border-gray-200"
+            }`}
+            title="Status kolom Aksi ditentukan oleh Admin dan berlaku untuk semua user"
+          >
+            {isAksiVisible ? "Aksi dibuka Admin" : "Aksi terkunci"}
+          </span>
           <button
             onClick={() => openSubModal()}
             className="bg-[#581c87] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#45156b] transition shrink-0"
@@ -323,19 +386,19 @@ export default function KelolaSubIndikatorPage() {
                 <th className="p-3 w-24">Kode</th>
                 <th className="p-3">Deskripsi Indikator</th>
                 <th className="p-3 w-40">Semester</th>
-                {isAksiTerbuka && <th className="p-3 w-24 text-center">Aksi</th>}
+                {isAksiVisible && <th className="p-3 w-24 text-center">Aksi</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loadingSubs ? (
                 <tr>
-                  <td colSpan={isAksiTerbuka ? 5 : 4} className="p-6 text-center">
+                  <td colSpan={isAksiVisible ? 5 : 4} className="p-6 text-center">
                     <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#581c87]" />
                   </td>
                 </tr>
               ) : filteredSubs.length === 0 ? (
                 <tr>
-                  <td colSpan={isAksiTerbuka ? 5 : 4} className="p-6 text-center text-gray-500">
+                  <td colSpan={isAksiVisible ? 5 : 4} className="p-6 text-center text-gray-500">
                     {subIndikators.length === 0
                       ? "Belum ada sub indikator untuk indikator ini."
                       : "Tidak ada sub indikator yang sesuai dengan filter."}
@@ -348,7 +411,7 @@ export default function KelolaSubIndikatorPage() {
                     <td className="p-3 font-medium">{item.kode}</td>
                     <td className="p-3">{item.deskripsi}</td>
                     <td className="p-3">{periodeMap.get(item.periode) || "N/A"}</td>
-                    {isAksiTerbuka && (
+                    {isAksiVisible && (
                       <td className="p-3 flex justify-center gap-2">
                         <button
                           onClick={() => openSubModal(item)}

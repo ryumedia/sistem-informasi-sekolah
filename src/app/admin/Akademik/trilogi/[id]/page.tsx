@@ -11,11 +11,13 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  setDoc,
+  onSnapshot,
   query,
   orderBy,
   where,
 } from "firebase/firestore";
-import { db } from "@/lib/firebase";
+import { db, auth } from "@/lib/firebase";
 import { ArrowLeft, Pencil, Trash2, Loader2, Plus, X, Minus } from "lucide-react";
 import { useUser } from "@/contexts/UserContext";
 import { normalizeRole } from "@/lib/roles";
@@ -72,7 +74,57 @@ export default function KelolaSubTrilogiPage() {
 
   // Hanya Admin yang boleh membuka/menutup kolom Aksi
   const isAdmin = normalizeRole(userData?.role) === "Admin";
+  // Status kolom Aksi disimpan GLOBAL di Firestore (dokumen trilogi_aksi/status)
+  // dan disinkronkan realtime ke SEMUA akun. Tujuannya: setiap user yang akan
+  // mengedit/menghapus daftar harus sepengetahuan & seizin Admin.
+  // Satu dokumen dipakai untuk semua grup trilogi (toggle bersifat global).
+  const AKSI_EMPTY = "trilogi_aksi";
   const [isAksiTerbuka, setIsAksiTerbuka] = useState(false);
+  const [aksiLoaded, setAksiLoaded] = useState(false);
+  const [aksiBusy, setAksiBusy] = useState(false);
+
+  // Dengarkan perubahan status aksi secara realtime (semua akun ikut berubah)
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, AKSI_EMPTY, "status"),
+      (snap) => {
+        setIsAksiTerbuka(snap.exists() && snap.data().terbuka === true);
+        setAksiLoaded(true);
+      },
+      (error) => {
+        console.error("Error listening trilogi aksi status:", error);
+        setAksiLoaded(true);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  // Admin menekan tombol: tulis status baru ke Firestore, semua akun ikut.
+  const handleToggleAksi = async () => {
+    if (!isAdmin || aksiBusy) return;
+    const next = !isAksiTerbuka;
+    if (next && !confirm("Buka kolom Aksi? Semua user akan dapat mengedit/menghapus daftar ini.")) return;
+    setAksiBusy(true);
+    try {
+      await setDoc(
+        doc(db, AKSI_EMPTY, "status"),
+        {
+          terbuka: next,
+          updatedBy: userData?.nama || userData?.email || auth.currentUser?.email || "Admin",
+          updatedAt: new Date(),
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error("Error updating trilogi aksi status:", error);
+      alert("Gagal mengubah status kolom Aksi. Coba lagi.");
+    } finally {
+      setAksiBusy(false);
+    }
+  };
+
+  // Kolom Aksi tampil bila Admin sudah membukanya (berlaku untuk semua role)
+  const isAksiVisible = aksiLoaded && isAksiTerbuka;
 
   const [selectedGroup, setSelectedGroup] = useState<TrilogiGroup | null>(null);
   const [subTrilogiList, setSubTrilogiList] = useState<SubTrilogi[]>([]);
@@ -301,8 +353,9 @@ export default function KelolaSubTrilogiPage() {
         <div className="flex items-center gap-2 shrink-0">
           {isAdmin && (
             <button
-              onClick={() => setIsAksiTerbuka((prev) => !prev)}
-              className={`px-4 py-2 rounded-lg flex items-center gap-2 border transition ${
+              onClick={handleToggleAksi}
+              disabled={aksiBusy}
+              className={`px-4 py-2 rounded-lg flex items-center gap-2 border transition disabled:opacity-50 disabled:cursor-not-allowed ${
                 isAksiTerbuka
                   ? "bg-red-50 text-red-700 border-red-200 hover:bg-red-100"
                   : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
@@ -313,6 +366,16 @@ export default function KelolaSubTrilogiPage() {
               {isAksiTerbuka ? "Tutup Aksi" : "Buka Aksi"}
             </button>
           )}
+          <span
+            className={`text-xs px-3 py-2 rounded-lg border ${
+              isAksiVisible
+                ? "bg-sky-50 text-sky-700 border-sky-200"
+                : "bg-gray-50 text-gray-500 border-gray-200"
+            }`}
+            title="Status kolom Aksi ditentukan oleh Admin dan berlaku untuk semua user"
+          >
+            {isAksiVisible ? "Aksi dibuka Admin" : "Aksi terkunci"}
+          </span>
           <button
             onClick={() => openSubModal()}
             className="bg-[#581c87] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#45156b] transition shrink-0"
@@ -390,19 +453,19 @@ export default function KelolaSubTrilogiPage() {
                 <th className="p-3 w-48">Habit</th>
                 <th className="p-3">Deskripsi Sub Trilogi</th>
                 <th className="p-3 w-40">Semester</th>
-                {isAksiTerbuka && <th className="p-3 w-24 text-center">Aksi</th>}
+                {isAksiVisible && <th className="p-3 w-24 text-center">Aksi</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loadingSubs ? (
                 <tr>
-                  <td colSpan={isAksiTerbuka ? 6 : 5} className="p-6 text-center">
+                  <td colSpan={isAksiVisible ? 6 : 5} className="p-6 text-center">
                     <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#581c87]" />
                   </td>
                 </tr>
               ) : filteredSubs.length === 0 ? (
                 <tr>
-                  <td colSpan={isAksiTerbuka ? 6 : 5} className="p-6 text-center text-gray-500">
+                  <td colSpan={isAksiVisible ? 6 : 5} className="p-6 text-center text-gray-500">
                     {subTrilogiList.length === 0
                       ? "Belum ada sub trilogi untuk trilogi ini."
                       : "Tidak ada sub trilogi yang sesuai dengan filter."}
@@ -416,7 +479,7 @@ export default function KelolaSubTrilogiPage() {
                     <td className="p-3 text-gray-600 text-xs">{item.habit}</td>
                     <td className="p-3">{item.deskripsi}</td>
                     <td className="p-3">{periodeMap.get(item.periode) || "N/A"}</td>
-                    {isAksiTerbuka && (
+                    {isAksiVisible && (
                       <td className="p-3 flex justify-center gap-2">
                         <button
                           onClick={() => openSubModal(item)}
