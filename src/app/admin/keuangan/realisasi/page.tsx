@@ -149,21 +149,39 @@ export default function RealisasiPage() {
       // Ambil data yang statusnya Disetujui atau Disetujui (Realokasi)
       const constraints: any[] = [where("status", "in", ["Disetujui", "Disetujui (Realokasi)"])];
 
+      // Filter cabang WAJIB di server-side. Tanpa `orderBy`, Firestore memotong hasil
+      // secara arbitrer (urutan internal) sehingga data Admin bisa terbuang oleh limit
+      // sebelum sempat difilter di klien. Untuk Admin, cabang hanya difilter bila dipilih.
+      let cabangConstraint: string | null = null;
       if (isGuruRole(currentUser.role) || currentUser.role === "Caregiver") {
          constraints.push(where("userId", "==", currentUser.uid || currentUser.id));
       } else if (currentUser.role === "Kepala Sekolah" && currentUser.cabang) {
-         constraints.push(where("cabang", "==", currentUser.cabang));
+         cabangConstraint = currentUser.cabang;
+      } else if (filterCabang) {
+         // Admin (dan role lain tanpa batas cabang) yang memilih cabang tertentu.
+         cabangConstraint = filterCabang;
       }
 
-      const q = query(pengajuanCollection, ...constraints, limit(DEFAULT_PAGE_SIZE));
+      if (cabangConstraint) {
+        constraints.push(where("cabang", "==", cabangConstraint));
+      }
+
+      // Selalu urutkan di server agar hasil deterministik (terbaru dulu) dan tidak
+      // ada dokumen yang "hilang" hanya karena urutan internal Firestore.
+      const q = query(
+        pengajuanCollection,
+        ...constraints,
+        orderBy("tanggal", "desc"),
+        limit(DEFAULT_PAGE_SIZE)
+      );
       const querySnapshot = await getDocs(q);
       const data = querySnapshot.docs.map((doc) => ({
         id: doc.id,
         ...doc.data(),
       })) as Pengajuan[];
       
-      // Urutkan berdasarkan tanggal terbaru
-      data.sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
+      // Sudah terurut dari server (orderBy tanggal desc); getDocs/limit mempertahankan urutan ini.
+      // Tidak perlu sort klien lagi karena `tanggal` disimpan sebagai string "YYYY-MM-DD".
       
       setDataList(data);
       // Badge sidebar: jumlah anggaran disetujui yang belum dilaporkan realisasinya.
@@ -181,7 +199,9 @@ export default function RealisasiPage() {
     if (currentUser) {
       fetchData();
     }
-  }, [currentUser]);
+    // Refetch saat Admin mengganti filter cabang agar filter cabang diterapkan di
+    // server (bukan dipotong limit). Untuk Kepala Sekolah/Guru filter cabang dikunci.
+  }, [currentUser, filterCabang]);
 
   const filteredData = dataList.filter((item) => {
     const matchDate = (!startDate || item.tanggal >= startDate) && (!endDate || item.tanggal <= endDate);
