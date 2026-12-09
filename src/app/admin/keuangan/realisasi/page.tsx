@@ -8,7 +8,8 @@ import { onAuthStateChanged } from "firebase/auth";
 import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
 import { setBadgeCounts } from "@/lib/badgeCounts";
 import { toArusKasTimestamp } from "@/lib/arusKasTanggal";
-import { FileText, Filter, X, Save, Eye, Wallet, TrendingUp, TrendingDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { FileText, Filter, X, Save, Eye, Wallet, TrendingUp, TrendingDown, ChevronLeft, ChevronRight, FileSpreadsheet } from "lucide-react";
+import * as XLSX from "xlsx";
 import { isGuruRole, isRoleIn } from "@/lib/roles";
 
 interface Pengajuan {
@@ -292,6 +293,75 @@ export default function RealisasiPage() {
     }
   };
 
+  // --- DOWNLOAD EXCEL (mengikuti filter tanggal/cabang/nomenklatur/nama yang aktif) ---
+  const handleDownloadExcel = () => {
+    if (filteredData.length === 0) {
+      alert("Tidak ada data untuk didownload.");
+      return;
+    }
+
+    try {
+      const dataToExport = filteredData.map((item, i) => ({
+        // Semua kolom yang tampil di tabel + kolom tambahan yang tersimpan di data
+        "No": i + 1,
+        "Tanggal Pengajuan": item.tanggal,
+        "Nama Pengaju": item.pengaju,
+        "Barang / Jasa": item.barang,
+        "Nomenklatur": item.nomenklatur || "-",
+        "Cabang": item.cabang,
+        "Jenis Pengajuan": item.jenisPengajuan || "Baru",
+        "Status Approval": item.status,
+        "Anggaran (Rp)": item.total || 0,
+        "Tanggal Realisasi": item.tanggalRealisasi || "-",
+        "Realisasi (Rp)": item.realisasi || 0,
+        "Selisih / Sisa (Rp)": item.selisih !== undefined ? item.selisih : "-",
+        "Bukti Realisasi": item.buktiRealisasi ? "Ada" : "-",
+        "ID Arus Kas": item.arusKasId || "-",
+      }));
+
+      const worksheet = XLSX.utils.json_to_sheet(dataToExport);
+      worksheet["!cols"] = [
+        { wch: 5 },  // No
+        { wch: 16 }, // Tanggal Pengajuan
+        { wch: 22 }, // Nama Pengaju
+        { wch: 32 }, // Barang / Jasa
+        { wch: 22 }, // Nomenklatur
+        { wch: 18 }, // Cabang
+        { wch: 14 }, // Jenis Pengajuan
+        { wch: 22 }, // Status Approval
+        { wch: 16 }, // Anggaran
+        { wch: 16 }, // Tanggal Realisasi
+        { wch: 16 }, // Realisasi
+        { wch: 18 }, // Selisih
+        { wch: 14 }, // Bukti
+        { wch: 20 }, // ID Arus Kas
+      ];
+
+      // Format angka ribuan untuk kolom nominal (Anggaran, Realisasi, Selisih)
+      const range = XLSX.utils.decode_range(worksheet["!ref"] as string);
+      for (let r = range.s.r + 1; r <= range.e.r; r++) {
+        for (const c of [8, 10, 11]) {
+          const cell = worksheet[XLSX.utils.encode_cell({ r, c })];
+          if (cell && cell.t === "n") {
+            cell.z = "#,##0";
+          }
+        }
+      }
+
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Realisasi Anggaran");
+
+      const cabangNama = filterCabang ? filterCabang.replace(/\s+/g, "_") : "Semua_Cabang";
+      XLSX.writeFile(
+        workbook,
+        `Laporan_Realisasi_${cabangNama}_${startDate || "awal"}-${endDate || "sekarang"}.xlsx`
+      );
+    } catch (error) {
+      console.error("Gagal membuat Excel:", error);
+      alert("Gagal mendownload Excel. Pastikan library xlsx terinstall (npm install xlsx).");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
@@ -339,6 +409,14 @@ export default function RealisasiPage() {
           />
           <button className="bg-gray-100 p-2 rounded-lg text-gray-600 hover:bg-gray-200">
             <Filter className="w-4 h-4" />
+          </button>
+          <button
+            onClick={handleDownloadExcel}
+            disabled={loading || filteredData.length === 0}
+            className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 transition text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+            title="Download semua data (sesuai filter) ke Excel"
+          >
+            <FileSpreadsheet className="w-4 h-4" /> Download Excel
           </button>
         </div>
       </div>
