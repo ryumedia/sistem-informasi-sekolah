@@ -25,6 +25,9 @@ import { MASTER_MAX } from "@/lib/firestoreQuery";
 interface SubIndikator {
   id: string;
   deskripsi: string;
+  /** Kode sub indikator (field `kode` di koleksi sub_indikators). Sub indikator
+   *  dengan kode sama ditampilkan dalam satu kelompok. */
+  kode: string;
   groupName: string;
   groupId: string; // ID indikator_groups (untuk filter jenjang)
   periode?: string; // Semester tempat sub indikator berlaku
@@ -55,6 +58,10 @@ export default function DetailIndikatorSiswaPage() {
   const [allSubIndikators, setAllSubIndikators] = useState<SubIndikator[]>([]);
   // IDs indikator_groups yang cocok dengan jenjang kelas siswa
   const [matchedGroupIds, setMatchedGroupIds] = useState<string[]>([]);
+  // Semua indikator_groups (dipakai untuk filter berdasarkan grup indikator)
+  const [groupList, setGroupList] = useState<{ id: string; nama: string }[]>([]);
+  // Filter indikator group ("" = semua grup)
+  const [selectedGroupId, setSelectedGroupId] = useState<string>("");
   // Jenjang kelas siswa (nama) — dipakai untuk memastikan sub indikator hanya muncul jika jenjangnya cocok
   const [jenjangSiswa, setJenjangSiswa] = useState<string>("");
   // true setelah proses pencocokan jenjang selesai (agar tidak menampilkan semua sub indikator sementara)
@@ -179,9 +186,11 @@ export default function DetailIndikatorSiswaPage() {
         const snapGroups = await getDocs(query(collection(db, "indikator_groups"), limit(MASTER_MAX)));
         const groupMap = new Map<string, string>();
         const groupIdsForJenjang: string[] = [];
+        const groupsForFilter: { id: string; nama: string }[] = [];
         snapGroups.forEach(d => {
           const data = d.data();
           groupMap.set(d.id, data.nama);
+          groupsForFilter.push({ id: d.id, nama: data.nama || "Tanpa Nama" });
           // Pencocokan toleran: field jenjang di indikator_groups bisa berupa ID
           // dokumen jenjang_kelas ATAU namanya langsung.
           const jenjangRefs = [matchedJenjangId, matchedJenjangNama, jenjangKelas].filter(Boolean);
@@ -190,6 +199,13 @@ export default function DetailIndikatorSiswaPage() {
           }
         });
         setMatchedGroupIds(groupIdsForJenjang);
+        // Daftar grup untuk dropdown filter (hanya grup yang sesuai jenjang siswa)
+        setGroupList(
+          groupIdsForJenjang
+            .map(id => groupsForFilter.find(g => g.id === id))
+            .filter((g): g is { id: string; nama: string } => Boolean(g))
+            .sort((a, b) => a.nama.localeCompare(b.nama))
+        );
         setJenjangResolved(true);
         console.log("[Indikator] jenjangKelas:", jenjangKelas, "| matchedJenjangId:", matchedJenjangId, "| groups cocok:", groupIdsForJenjang.length, "dari", snapGroups.size);
 
@@ -202,6 +218,7 @@ export default function DetailIndikatorSiswaPage() {
           return {
             id: d.id,
             deskripsi: data.deskripsi || "",
+            kode: data.kode || "",
             groupName: groupMap.get(groupId) || "Lainnya",
             groupId: groupId || "",
             periode: data.periode || "",
@@ -215,6 +232,9 @@ export default function DetailIndikatorSiswaPage() {
         subIndikators.sort((a, b) => {
           if (a.groupName < b.groupName) return -1;
           if (a.groupName > b.groupName) return 1;
+          // Urutkan per kode (numeric agar "2" tetap setelah "1")
+          const kodeCompare = (a.kode || "").localeCompare(b.kode || "", undefined, { numeric: true });
+          if (kodeCompare !== 0) return kodeCompare;
           return (a.deskripsi || "").localeCompare(b.deskripsi || "");
         });
         setAllSubIndikators(subIndikators);
@@ -273,8 +293,12 @@ export default function DetailIndikatorSiswaPage() {
         allSubIndikators.slice(0, 5).map(s => s.periode),
         "| selectedSemester:", selectedSemester, "| semNama:", semNama);
     }
+    // Filter berdasarkan indikator group yang dipilih (opsional)
+    if (selectedGroupId) {
+      filtered = filtered.filter(s => s.groupId === selectedGroupId);
+    }
     setIndikatorList(filtered);
-  }, [allSubIndikators, matchedGroupIds, jenjangSiswa, jenjangResolved, selectedSemester, semesterList, defaultSemesterNama]);
+  }, [allSubIndikators, matchedGroupIds, jenjangSiswa, jenjangResolved, selectedSemester, semesterList, defaultSemesterNama, selectedGroupId]);
 
   // 3. Fetch Nilai saat semester berubah
   useEffect(() => {
@@ -437,6 +461,31 @@ export default function DetailIndikatorSiswaPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [catatanItem]);
 
+  // Susun indikatorList menjadi: Indikator Group -> Kode -> daftar sub indikator.
+  // Sub indikator dengan kode yang sama dikelompokkan di bawah satu judul kode.
+  const groupedIndikators: {
+    groupId: string;
+    groupName: string;
+    kodes: { kode: string; items: SubIndikator[] }[];
+  }[] = [];
+  indikatorList.forEach(item => {
+    let group = groupedIndikators.find(g => g.groupId === item.groupId);
+    if (!group) {
+      group = { groupId: item.groupId, groupName: item.groupName, kodes: [] };
+      groupedIndikators.push(group);
+    }
+    const kode = (item.kode || "").trim();
+    let kodeGroup = group.kodes.find(k => k.kode === kode);
+    if (!kodeGroup) {
+      kodeGroup = { kode, items: [] };
+      group.kodes.push(kodeGroup);
+    }
+    kodeGroup.items.push(item);
+  });
+  groupedIndikators.forEach(g => {
+    g.kodes.sort((a, b) => (a.kode || "").localeCompare(b.kode || "", undefined, { numeric: true }));
+  });
+
   if (loading) return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50">
       <Loader2 className="w-8 h-8 animate-spin text-[#581c87]" />
@@ -474,6 +523,23 @@ export default function DetailIndikatorSiswaPage() {
             </select>
           </div>
 
+          {/* Pilih Indikator Group */}
+          <div className="mb-4 bg-purple-50 p-3 rounded-lg border border-purple-100">
+            <label className="block text-xs font-medium text-purple-800 mb-1">Pilih Indikator</label>
+            <select
+              value={selectedGroupId}
+              onChange={(e) => setSelectedGroupId(e.target.value)}
+              className="w-full border border-purple-200 rounded-lg p-2 text-sm bg-white focus:ring-2 focus:ring-[#581c87] outline-none text-gray-700"
+            >
+              <option value="">Semua Indikator</option>
+              {groupList.map(g => (
+                <option key={g.id} value={g.id}>
+                  {g.nama}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {loadingNilai ? (
             <div className="flex flex-col items-center justify-center py-10 text-gray-400">
               <Loader2 className="w-8 h-8 animate-spin mb-2" />
@@ -481,21 +547,29 @@ export default function DetailIndikatorSiswaPage() {
             </div>
           ) : (
             <div className="space-y-1 pb-20">
-              {indikatorList.map((indikator, idx) => {
-                const showHeader = idx === 0 || indikatorList[idx - 1].groupName !== indikator.groupName;
-                const entry = nilaiMap[indikator.id];
-                const nilai = entry?.nilai;
-                const isEditing = editingIndikatorId === indikator.id;
-                const isSaving = savingIndikatorId === indikator.id;
+              {groupedIndikators.map(group => (
+                <div key={group.groupId || group.groupName}>
+                  {/* Judul Indikator Group */}
+                  <h4 className="font-bold text-[#581c87] text-xs uppercase tracking-wide mt-5 mb-2 border-b border-gray-100 pb-1">
+                    {group.groupName}
+                  </h4>
+                  {group.kodes.map(kodeGroup => (
+                    <div key={`${group.groupId}-${kodeGroup.kode}`}>
+                      {/* Judul Kode (hanya jika kode terisi) */}
+                      {kodeGroup.kode && (
+                        <p className="text-xs font-semibold text-gray-700 mt-3 mb-1">
+                          {kodeGroup.kode}
+                        </p>
+                      )}
+                      {kodeGroup.items.map((indikator) => {
+                        const entry = nilaiMap[indikator.id];
+                        const nilai = entry?.nilai;
+                        const isEditing = editingIndikatorId === indikator.id;
+                        const isSaving = savingIndikatorId === indikator.id;
 
-                return (
-                  <div key={indikator.id}>
-                    {showHeader && (
-                      <h4 className="font-bold text-[#581c87] text-xs uppercase tracking-wide mt-5 mb-2 border-b border-gray-100 pb-1">
-                        {indikator.groupName}
-                      </h4>
-                    )}
-                    <div className="flex justify-between items-start gap-4 py-2 border-b border-gray-50 hover:bg-gray-50 transition px-1 rounded">
+                        return (
+                          <div key={indikator.id} className={kodeGroup.kode ? "pl-4" : undefined}>
+                            <div className="flex justify-between items-start gap-4 py-2 border-b border-gray-50 hover:bg-gray-50 transition px-1 rounded">
                       {/* Klik kartu deskripsi -> pop-up keterangan (bila ada) */}
                       <button
                         type="button"
@@ -605,9 +679,13 @@ export default function DetailIndikatorSiswaPage() {
                         ) : null}
                       </div>
                     ) : null}
-                  </div>
-                );
-              })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              ))}
               {indikatorList.length === 0 && (
                 <p className="text-center text-gray-500 text-sm py-4">
                   {!jenjangSiswa

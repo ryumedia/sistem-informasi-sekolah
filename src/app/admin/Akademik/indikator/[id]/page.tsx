@@ -383,8 +383,8 @@ export default function KelolaSubIndikatorPage() {
             <thead className="bg-gray-50 text-gray-900 font-semibold border-b">
               <tr>
                 <th className="p-3 w-12 text-center">No</th>
-                <th className="p-3 w-24">Kode</th>
-                <th className="p-3">Deskripsi Indikator</th>
+                <th className="p-3 w-1/2">Kode</th>
+                <th className="p-3 w-1/2">Deskripsi Indikator</th>
                 <th className="p-3 w-40">Semester</th>
                 {isAksiVisible && <th className="p-3 w-24 text-center">Aksi</th>}
               </tr>
