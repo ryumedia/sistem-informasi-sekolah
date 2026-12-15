@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useUser } from '@/contexts/UserContext'; // Import the hook
 import { db } from '@/lib/firebase';
 import {
@@ -210,6 +210,17 @@ export default function AdminDashboard() {
     run();
   }, [activeTab, selectedCabang, isAuthDataLoaded, userRole]);
 
+  const kelasTotals = useMemo(() => {
+    return kelasStatsList.reduce(
+      (acc, item) => ({
+        laki: acc.laki + item.laki,
+        perempuan: acc.perempuan + item.perempuan,
+        jumlah: acc.jumlah + item.jumlah,
+      }),
+      { laki: 0, perempuan: 0, jumlah: 0 }
+    );
+  }, [kelasStatsList]);
+
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(value);
   };
@@ -299,6 +310,16 @@ export default function AdminDashboard() {
                       ))
                     )}
                   </tbody>
+                  {kelasStatsList.length > 0 && (
+                    <tfoot className="bg-gray-50 font-bold text-gray-900 border-t-2 border-gray-200">
+                      <tr>
+                        <td className="p-3" colSpan={3}>Total</td>
+                        <td className="p-3 text-center">{kelasTotals.laki}</td>
+                        <td className="p-3 text-center">{kelasTotals.perempuan}</td>
+                        <td className="p-3 text-center">{kelasTotals.jumlah}</td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
             </div>
