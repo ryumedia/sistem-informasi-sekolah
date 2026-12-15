@@ -83,8 +83,9 @@ export default function NotifikasiTrialClassPage() {
             <p className="text-xs text-gray-500 mt-2">
               Variabel yang tersedia: <code className="bg-gray-100 px-1 py-0.5 rounded">{'{namaAnak}'}</code>,{" "}
               <code className="bg-gray-100 px-1 py-0.5 rounded">{'{lokasi}'}</code>,{" "}
-              <code className="bg-gray-100 px-1 py-0.5 rounded">{'{tanggal}'}</code>, dan{" "}
-              <code className="bg-gray-100 px-1 py-0.5 rounded">{'{waktu}'}</code>
+              <code className="bg-gray-100 px-1 py-0.5 rounded">{'{tanggal}'}</code>,{" "}
+              <code className="bg-gray-100 px-1 py-0.5 rounded">{'{waktu}'}</code>, dan{" "}
+              <code className="bg-gray-100 px-1 py-0.5 rounded">{'{status}'}</code>
             </p>
             <button
               type="button"

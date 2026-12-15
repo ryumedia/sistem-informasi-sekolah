@@ -22,6 +22,7 @@ interface TrialClassParticipant {
   tipe?: 'gratis' | 'berbayar';
   nominal?: number;
   buktiTransfer?: string | null;
+  status?: string;
 }
 
 function WhatsAppIcon({ className = "w-4 h-4" }: { className?: string }) {
@@ -45,6 +46,7 @@ export default function TrialClassPage() {
   const [filterLokasi, setFilterLokasi] = useState<string>('');
   const [filterTanggal, setFilterTanggal] = useState<string>('');
   const [filterWaktu, setFilterWaktu] = useState<string>('');
+  const [filterStatus, setFilterStatus] = useState<string>('');
 
   useEffect(() => {
     const fetchData = async () => {
@@ -152,24 +154,36 @@ export default function TrialClassPage() {
     return Array.from(set).sort();
   }, [masterJadwal, participants, lokasiCocok, filterTanggal]);
 
+  // Options for Status (data lama tanpa status dianggap "Baru")
+  const statusOptions = useMemo(() => {
+    const set = new Set<string>(['Baru', 'Daftar Tunggu']);
+    participants.forEach(p => {
+      const s = (p.status || 'Baru').trim();
+      if (s) set.add(s);
+    });
+    return Array.from(set);
+  }, [participants]);
+
   // Filtered Participants
   const filteredParticipants = useMemo(() => {
     return participants.filter(p => {
       if (!lokasiCocok(p.lokasi)) return false;
       if (filterTanggal && p.tanggal !== filterTanggal) return false;
       if (filterWaktu && p.waktu !== filterWaktu) return false;
+      if (filterStatus && (p.status || 'Baru') !== filterStatus) return false;
       return true;
     });
-  }, [participants, lokasiCocok, filterTanggal, filterWaktu]);
+  }, [participants, lokasiCocok, filterTanggal, filterWaktu, filterStatus]);
 
   const resetFilters = () => {
     setFilterLokasi('');
     setFilterTanggal('');
     setFilterWaktu('');
+    setFilterStatus('');
   };
 
   // Lokasi yang terkunci tidak dihitung sebagai "filter aktif"
-  const hasActiveFilter = (!isLokasiLocked && filterLokasi) || filterTanggal || filterWaktu;
+  const hasActiveFilter = (!isLokasiLocked && filterLokasi) || filterTanggal || filterWaktu || filterStatus;
 
   // Aksi hapus data pendaftar
   const handleDelete = async (p: TrialClassParticipant) => {
@@ -210,7 +224,8 @@ export default function TrialClassPage() {
         'Alamat': p.alamat || '-',
         'Nomor WA': p.nomorWa || '-',
         'Tipe Pendaftaran': p.tipe === 'berbayar' ? 'Berbayar' : 'Gratis',
-        'Nominal Pembayaran': p.tipe === 'berbayar' && p.nominal ? Number(p.nominal) : 0,
+        'Status': p.status || 'Baru',
+        'Nominal Pembayaran': p.tipe === 'berbayar' && p.nominal ? Number(p.nominal) : 0 ,
         'Bukti Transfer': p.buktiTransfer ? 'Ada' : 'Tidak Ada',
       }));
 
@@ -226,7 +241,8 @@ export default function TrialClassPage() {
       const lokasiNama = effectiveLokasi ? effectiveLokasi.replace(/\s+/g, '_') : 'Semua_Lokasi';
       const tanggalNama = filterTanggal || 'Semua_Tanggal';
       const waktuNama = filterWaktu ? filterWaktu.replace(/[:.]/g, '-') : 'Semua_Waktu';
-      XLSX.writeFile(workbook, `Pendaftar_Trial_${lokasiNama}_${tanggalNama}_${waktuNama}.xlsx`);
+      const statusNama = filterStatus ? filterStatus.replace(/\s+/g, '_') : 'Semua_Status';
+      XLSX.writeFile(workbook, `Pendaftar_Trial_${lokasiNama}_${tanggalNama}_${waktuNama}_${statusNama}.xlsx`);
     } catch (err) {
       console.error("Error exporting pendaftar trial to Excel: ", err);
       alert("Gagal mengekspor data ke Excel.");
@@ -288,7 +304,7 @@ export default function TrialClassPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
           {/* Filter Pilihan Lokasi */}
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1 flex items-center gap-1">
@@ -348,6 +364,23 @@ export default function TrialClassPage() {
               ))}
             </select>
           </div>
+
+          {/* Filter Status */}
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1 flex items-center gap-1">
+              <Filter className="w-3.5 h-3.5 text-gray-400" /> Status
+            </label>
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="w-full p-2.5 border border-gray-200 rounded-lg text-gray-900 bg-white focus:ring-2 focus:ring-[#581c87] focus:border-transparent outline-none transition text-sm"
+            >
+              <option value="">Semua Status</option>
+              {statusOptions.map(st => (
+                <option key={st} value={st}>{st}</option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -373,15 +406,16 @@ export default function TrialClassPage() {
                 <th className="p-4">Program</th>
                 <th className="p-4">Alamat</th>
                 <th className="p-4">Nomor WA</th>
+                <th className="p-4">Status</th>
                 <th className="p-4 text-center w-32">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading || !roleReady ? (
-                <tr><td colSpan={9} className="p-8 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto text-[#581c87]" /></td></tr>
+                <tr><td colSpan={10} className="p-8 text-center"><Loader2 className="w-6 h-6 animate-spin mx-auto text-[#581c87]" /></td></tr>
               ) : filteredParticipants.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="p-8 text-center text-gray-500">
+                  <td colSpan={10} className="p-8 text-center text-gray-500">
                     {participants.length === 0 ? "Belum ada pendaftar trial class." : "Tidak ada pendaftar yang sesuai dengan filter yang dipilih."}
                   </td>
                 </tr>
@@ -398,6 +432,13 @@ export default function TrialClassPage() {
                     <td className="p-4">{p.program || '-'}</td>
                     <td className="p-4">{p.alamat || '-'}</td>
                     <td className="p-4">{p.nomorWa || '-'}</td>
+                    <td className="p-4">
+                      {p.status === 'Daftar Tunggu' ? (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">Daftar Tunggu</span>
+                      ) : (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">{p.status || 'Baru'}</span>
+                      )}
+                    </td>
                     <td className="p-4">
                       <div className="flex items-center justify-center gap-1">
                         {p.nomorWa ? (

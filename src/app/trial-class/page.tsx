@@ -241,15 +241,13 @@ export default function TrialClassRegistrationPage() {
       return;
     }
 
-    // Cek ulang sisa kuota terbaru sebelum menyimpan
+    // Cek ulang sisa kuota terbaru sebelum menyimpan.
+    // Jika kuota habis, pendaftar tetap bisa mengirim dan dicatat sebagai Waiting List.
+    let kuotaHabisSaatSubmit = kuotaHabis;
     try {
       const snapJadwal = await getDocs(query(collection(db, "jadwal_trial"), where("__name__", "==", selectedJadwal.id)));
       const kuotaTersisa = Number(snapJadwal.docs[0]?.data()?.kuota) || 0;
-      if (kuotaTersisa <= 0) {
-        setError('Kuota Trial Class Sudah Habis, Silakan untuk menghubungi Admin.');
-        setIsSubmitting(false);
-        return;
-      }
+      kuotaHabisSaatSubmit = kuotaTersisa <= 0;
     } catch (err) {
       console.error('Error memeriksa kuota:', err);
     }
@@ -269,7 +267,7 @@ export default function TrialClassRegistrationPage() {
         nominal: selectedJadwal.tipe === 'berbayar' ? nominalPembayaran : 0,
         buktiTransfer: selectedJadwal.tipe === 'berbayar' ? buktiTransfer : null,
         tanggalPendaftaran: Timestamp.now(),
-        status: "Baru"
+        status: kuotaHabisSaatSubmit ? "Daftar Tunggu" : "Baru"
       });
 
       // Kirim notifikasi WhatsApp via server (API key Starsender tetap rahasia)
@@ -287,19 +285,25 @@ export default function TrialClassRegistrationPage() {
         console.error('Error mengirim notifikasi WhatsApp trial class:', notificationError);
       }
 
-      // Kurangi kuota pada dokumen jadwal_trial
-      try {
-        await updateDoc(doc(db, "jadwal_trial", selectedJadwal.id), { kuota: increment(-1) });
-        setJadwalOptions(prev =>
-          prev.map(j =>
-            j.id === selectedJadwal.id ? { ...j, kuota: Math.max(0, (Number(j.kuota) || 0) - 1) } : j
-          )
-        );
-      } catch (err) {
-        console.error('Error mengurangi kuota jadwal:', err);
+      // Kurangi kuota hanya jika masih tersedia; pendaftar waiting list tidak mengurangi kuota.
+      if (!kuotaHabisSaatSubmit) {
+        try {
+          await updateDoc(doc(db, "jadwal_trial", selectedJadwal.id), { kuota: increment(-1) });
+          setJadwalOptions(prev =>
+            prev.map(j =>
+              j.id === selectedJadwal.id ? { ...j, kuota: Math.max(0, (Number(j.kuota) || 0) - 1) } : j
+            )
+          );
+        } catch (err) {
+          console.error('Error mengurangi kuota jadwal:', err);
+        }
       }
 
-      setSuccessMessage("Pendaftaran trial class berhasil! Kami akan segera menghubungi Anda.");
+      setSuccessMessage(
+        kuotaHabisSaatSubmit
+          ? "Pendaftaran trial class berhasil! Kuota sesi ini sudah habis, pendaftaran Anda tercatat pada Waiting List dan kami akan segera menghubungi Anda."
+          : "Pendaftaran trial class berhasil! Kami akan segera menghubungi Anda."
+      );
       setFormData(EMPTY_FORM);
       removeBukti();
     } catch (err) {
@@ -397,7 +401,7 @@ export default function TrialClassRegistrationPage() {
                       <div className="flex items-start gap-3 border-t border-red-200 pt-3">
                         <AlertCircle className="w-5 h-5 text-red-600 mt-0.5 shrink-0" />
                         <div className="text-sm">
-                          <p className="font-bold text-red-700">Kuota Trial Class Sudah Habis, Silakan untuk menghubungi Admin.</p>
+                          <p className="font-bold text-red-700">Kuota Trial Class Sudah Habis, Anda bisa meneruskan proses pendaftaran dan tercatat pada Waiting List.</p>
                           <a
                             href={`https://wa.me/${adminWaNumber}?text=${ADMIN_WA_TEXT}`}
                             target="_blank"
@@ -492,8 +496,8 @@ export default function TrialClassRegistrationPage() {
                 <div className="pt-4">
                     {successMessage && <div className="mb-4 text-center text-green-700 bg-green-100 p-3 rounded-lg">{successMessage}</div>}
                     {error && <div className="mb-4 text-center text-red-700 bg-red-100 p-3 rounded-lg">{error}</div>}
-                    <button type="submit" disabled={isSubmitting || kuotaHabis} className="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-blue-700 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
-                        {isSubmitting ? <><Loader2 className="w-5 h-5 animate-spin" /> Mendaftar...</> : kuotaHabis ? 'Kuota Sudah Habis' : 'Daftar Trial Class'}
+                    <button type="submit" disabled={isSubmitting} className="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-blue-700 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
+                        {isSubmitting ? <><Loader2 className="w-5 h-5 animate-spin" /> Mendaftar...</> : kuotaHabis ? 'Daftar Waiting List' : 'Daftar Trial Class'}
                     </button>
                 </div>
             </form>

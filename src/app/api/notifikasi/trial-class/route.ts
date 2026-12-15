@@ -55,7 +55,8 @@ const renderTemplate = (template: string, data: Record<string, unknown>) =>
     .replaceAll("{namaAnak}", String(data.namaAnak ?? ""))
     .replaceAll("{lokasi}", String(data.lokasi ?? ""))
     .replaceAll("{tanggal}", formatTanggalTrial(data.tanggal))
-    .replaceAll("{waktu}", String(data.waktu ?? ""));
+    .replaceAll("{waktu}", String(data.waktu ?? ""))
+    .replaceAll("{status}", String(data.status ?? "Baru"));
 
 export async function POST(request: Request) {
   try {
