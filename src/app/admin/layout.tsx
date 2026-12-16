@@ -229,6 +229,15 @@ export default function AdminLayout({
       ]
     },
     {
+      name: "Agenda",
+      href: "#",
+      roles: ["Admin", "Kepala Sekolah", "Direktur", "Yayasan"],
+      submenu: [
+        { name: "Daftar", href: "/admin/agenda", roles: ["Admin", "Kepala Sekolah", "Direktur", "Yayasan"] },
+        { name: "Peserta", href: "/admin/agenda/pendaftar", roles: ["Admin", "Kepala Sekolah", "Direktur", "Yayasan"] },
+      ]
+    },
+    {
       name: "Pendaftaran",
       href: "#",
       roles: ["Admin", "Kepala Sekolah", "Direktur", "Yayasan"],

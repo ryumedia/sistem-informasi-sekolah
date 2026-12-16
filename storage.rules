@@ -22,6 +22,18 @@ service firebase.storage {
       allow read, write: if request.auth != null;
     }
 
+    // Agenda: izinkan publik mengunggah file jawaban formulir pendaftaran.
+    match /agenda_jawaban/{agendaId}/{fileName} {
+      allow write: if true;
+      allow read: if true;
+    }
+
+    // Agenda: cover gambar hanya admin yang menulis, publik boleh membaca.
+    match /agenda_covers/{fileName} {
+      allow read;
+      allow write: if request.auth != null;
+    }
+
     // Aturan umum lainnya: tolak semua akses jika tidak cocok dengan aturan di atas.
     // Anda bisa menyesuaikan ini jika ada folder lain.
     match /{allPaths=**} {
