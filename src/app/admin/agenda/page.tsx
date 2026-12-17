@@ -29,6 +29,7 @@ const initialFormData = {
   lokasi: "",
   tanggalMulai: "",
   tanggalSelesai: "",
+  tanggalPelaksanaan: "",
   status: 'Aktif',
 };
 
@@ -78,6 +79,7 @@ export default function AgendaPage() {
         lokasi: agenda.lokasi || '',
         tanggalMulai: agenda.tanggalMulai ? format(agenda.tanggalMulai.toDate(), 'yyyy-MM-dd') : '',
         tanggalSelesai: agenda.tanggalSelesai ? format(agenda.tanggalSelesai.toDate(), 'yyyy-MM-dd') : '',
+        tanggalPelaksanaan: agenda.tanggalPelaksanaan ? format(agenda.tanggalPelaksanaan.toDate(), 'yyyy-MM-dd') : '',
         status: agenda.status || 'Aktif',
       });
     } else {
@@ -116,6 +118,9 @@ export default function AgendaPage() {
         lokasi: formData.lokasi,
         tanggalMulai: Timestamp.fromDate(new Date(`${formData.tanggalMulai}T00:00:00`)),
         tanggalSelesai: Timestamp.fromDate(new Date(`${formData.tanggalSelesai}T23:59:59`)),
+        tanggalPelaksanaan: formData.tanggalPelaksanaan
+          ? Timestamp.fromDate(new Date(`${formData.tanggalPelaksanaan}T00:00:00`))
+          : null,
         status: formData.status,
       };
 
@@ -292,6 +297,10 @@ export default function AgendaPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-1">Tanggal Selesai</label>
                   <input type="date" value={formData.tanggalSelesai} onChange={e => setFormData({...formData, tanggalSelesai: e.target.value})} className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none" required />
                 </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Tanggal Pelaksanaan</label>
+                <input type="date" value={formData.tanggalPelaksanaan} onChange={e => setFormData({...formData, tanggalPelaksanaan: e.target.value})} className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none" />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>

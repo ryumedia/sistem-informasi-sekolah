@@ -9,6 +9,7 @@ export interface Agenda {
   lokasi?: string;
   tanggalMulai?: Timestamp;
   tanggalSelesai?: Timestamp;
+  tanggalPelaksanaan?: Timestamp;
   status?: string;
   createdAt?: Timestamp;
 }

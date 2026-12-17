@@ -18,6 +18,7 @@ interface Agenda {
   lokasi?: string;
   tanggalMulai: Timestamp;
   tanggalSelesai: Timestamp;
+  tanggalPelaksanaan?: Timestamp | null;
   status: string;
 }
 
@@ -87,8 +88,8 @@ export default function HalamanAgendaPublik() {
                   <div className="text-sm text-gray-500 space-y-1 pt-1">
                     <p className="flex items-center gap-1.5">
                       <Calendar className="w-4 h-4 text-gray-400" />
-                      {agenda.tanggalMulai && agenda.tanggalSelesai
-                        ? `${format(agenda.tanggalMulai.toDate(), 'd MMM yyyy', { locale: localeId })} - ${format(agenda.tanggalSelesai.toDate(), 'd MMM yyyy', { locale: localeId })}`
+                      {agenda.tanggalPelaksanaan
+                        ? format(agenda.tanggalPelaksanaan.toDate(), 'd MMM yyyy', { locale: localeId })
                         : '-'}
                     </p>
                     {agenda.lokasi && (

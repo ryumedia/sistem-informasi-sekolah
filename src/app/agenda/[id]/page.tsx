@@ -29,6 +29,7 @@ interface Agenda {
   lokasi?: string;
   tanggalMulai: Timestamp;
   tanggalSelesai: Timestamp;
+  tanggalPelaksanaan?: Timestamp | null;
   status?: string;
 }
 
@@ -254,10 +255,10 @@ export default function FormulirAgendaPublik() {
           <p className="mt-1 text-lg text-gray-600">{agenda.nama}</p>
           {agenda.deskripsi && <p className="mt-2 text-sm text-gray-500 max-w-2xl mx-auto">{agenda.deskripsi}</p>}
           <div className="mt-3 flex flex-wrap justify-center gap-4 text-sm text-gray-500">
-            {agenda.tanggalMulai && agenda.tanggalSelesai && (
+            {agenda.tanggalPelaksanaan && (
               <span className="flex items-center gap-1.5">
                 <Calendar className="w-4 h-4" />
-                {format(agenda.tanggalMulai.toDate(), 'd MMMM yyyy', { locale: localeId })} - {format(agenda.tanggalSelesai.toDate(), 'd MMMM yyyy', { locale: localeId })}
+                {format(agenda.tanggalPelaksanaan.toDate(), 'd MMMM yyyy', { locale: localeId })}
               </span>
             )}
             {agenda.lokasi && (
