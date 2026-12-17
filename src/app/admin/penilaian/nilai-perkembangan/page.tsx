@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
+import type { DocumentData, QueryDocumentSnapshot } from "firebase/firestore";
 import { db, auth } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import {
@@ -15,9 +16,10 @@ import {
   orderBy,
   serverTimestamp,
   limit,
+  startAfter,
 } from "firebase/firestore";
 import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
-import { Plus, Pencil, Trash2, X, Save, Filter } from "lucide-react";
+import { Plus, Pencil, Trash2, X, Save, Filter, Loader2 } from "lucide-react";
 import { isGuruRole } from "@/lib/roles";
 
 // --- Interfaces ---
@@ -95,6 +97,10 @@ export default function NilaiPerkembanganPage() {
   // --- State Data Utama ---
   const [dataList, setDataList] = useState<NilaiPerkembangan[]>([]);
   const [loading, setLoading] = useState(true);
+  // Dokumen terakhir yang dimuat, untuk mengambil halaman berikutnya (startAfter).
+  const [nextCursor, setNextCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
 
   // --- State Dropdowns (Master Data) ---
   const [cabangList, setCabangList] = useState<Cabang[]>([]);
@@ -155,15 +161,57 @@ export default function NilaiPerkembanganPage() {
     nilai: 1,
   });
 
+  // Halaman pertama: ambil sejumlah DEFAULT_PAGE_SIZE data nilai terbaru.
+  // Data yang lebih lama dimuat lewat tombol "Muat lebih banyak" (startAfter).
+  const fetchNilaiPage = useCallback(async () => {
+    const qNilai = query(collection(db, "nilai_perkembangan"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
+    const snapNilai = await getDocs(qNilai);
+    setDataList(snapNilai.docs.map((d) => ({ id: d.id, ...d.data() })) as NilaiPerkembangan[]);
+    setNextCursor(
+      snapNilai.docs.length === DEFAULT_PAGE_SIZE
+        ? snapNilai.docs[snapNilai.docs.length - 1]
+        : null
+    );
+    setHasMore(snapNilai.docs.length === DEFAULT_PAGE_SIZE);
+  }, []);
+
+  /** Ambil halaman berikutnya (data yang lebih lama) dan gabungkan ke daftar. */
+  const loadMore = async () => {
+    if (!nextCursor || isLoadingMore) return;
+    setIsLoadingMore(true);
+    try {
+      const qNilai = query(
+        collection(db, "nilai_perkembangan"),
+        orderBy("tanggal", "desc"),
+        startAfter(nextCursor),
+        limit(DEFAULT_PAGE_SIZE)
+      );
+      const snapNilai = await getDocs(qNilai);
+      const more = snapNilai.docs.map((d) => ({ id: d.id, ...d.data() })) as NilaiPerkembangan[];
+      setDataList((prev) => {
+        const existing = new Set(prev.map((item) => item.id));
+        return [...prev, ...more.filter((item) => !existing.has(item.id))];
+      });
+      setNextCursor(
+        snapNilai.docs.length === DEFAULT_PAGE_SIZE
+          ? snapNilai.docs[snapNilai.docs.length - 1]
+          : null
+      );
+      setHasMore(snapNilai.docs.length === DEFAULT_PAGE_SIZE);
+    } catch (error) {
+      console.error("Error loading more nilai perkembangan:", error);
+      alert("Gagal memuat data berikutnya. Coba lagi.");
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
+
   // --- Fetch Initial Data ---
   useEffect(() => {
     const fetchInitialData = async () => {
       try {
         // 1. Fetch Data Nilai (Tabel Utama)
-        const qNilai = query(collection(db, "nilai_perkembangan"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
-        const snapNilai = await getDocs(qNilai);
-        const nilaiData = snapNilai.docs.map((d) => ({ id: d.id, ...d.data() })) as NilaiPerkembangan[];
-        setDataList(nilaiData);
+        await fetchNilaiPage();
 
         // 2. Fetch Master Cabang
         const snapCabang = await getDocs(query(collection(db, "cabang"), orderBy("nama", "asc")));
@@ -206,7 +254,7 @@ export default function NilaiPerkembanganPage() {
     };
 
     fetchInitialData();
-  }, []);
+  }, [fetchNilaiPage]);
 
   // --- Auth & Role Logic ---
   useEffect(() => {
@@ -471,9 +519,7 @@ export default function NilaiPerkembanganPage() {
       }
       closeModal();
       // Refresh Data Table
-      const qNilai = query(collection(db, "nilai_perkembangan"), orderBy("tanggal", "desc"), limit(DEFAULT_PAGE_SIZE));
-      const snapNilai = await getDocs(qNilai);
-      setDataList(snapNilai.docs.map((d) => ({ id: d.id, ...d.data() })) as NilaiPerkembangan[]);
+      await fetchNilaiPage();
     } catch (error) {
       console.error("Error saving data:", error);
       alert("Gagal menyimpan data.");
@@ -729,6 +775,20 @@ export default function NilaiPerkembanganPage() {
           </table>
         </div>
       </div>
+
+      {/* Muat halaman berikutnya (data lebih lama) */}
+      {hasMore && !loading && (
+        <div className="flex justify-center">
+          <button
+            onClick={loadMore}
+            disabled={isLoadingMore}
+            className="px-4 py-2 rounded-lg border border-[#581c87] text-[#581c87] text-sm font-medium hover:bg-[#581c87]/5 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            {isLoadingMore ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+            {isLoadingMore ? "Memuat data..." : "Muat lebih banyak"}
+          </button>
+        </div>
+      )}
 
       {/* Modal Form */}
       {isModalOpen && (
