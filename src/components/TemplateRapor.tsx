@@ -22,6 +22,8 @@ interface TemplateRaporProps {
   siswa: Siswa | null | undefined;
   catatanGuru: string;
   semesterId: string;
+  /** Jika true, gambar tanda tangan guru ditampilkan di area TTD (jika tersedia). */
+  tampilkanTandaTangan?: boolean;
 }
 
 interface Nilai {
@@ -70,6 +72,12 @@ interface InfoTambahan {
 const TTD_BOX_WIDTH = 160;
 const TTD_BOX_HEIGHT = 70;
 
+// Cap/stempel (public/stamp.png) ditumpuk di atas TTD Kepala Sekolah,
+// digeser ke kiri seperti stempel pada surat resmi.
+const STAMP_SIZE = 90;
+const STAMP_OFFSET_LEFT = 18;
+const STAMP_SRC = "/stamp.png";
+
 const CELL_MIN_HEIGHT = 24; // px — 1 baris 12px + sedikit ruang; tidak ada sisa ruang besar
 // Untuk sel/element satu baris. Tanpa lineHeight dan tanpa overflow, jadi tidak memotong teks.
 const cellBoxSingle: CSSProperties = { minHeight: CELL_MIN_HEIGHT };
@@ -77,7 +85,7 @@ const cellTextRight: CSSProperties = { ...cellBoxSingle, textAlign: 'right' };
 // Sel multi-baris (Domain + Lingkup, Sub Indikator): rapatkan line-height agar tidak melar.
 const cellBoxMulti: CSSProperties = { minHeight: CELL_MIN_HEIGHT, lineHeight: 1.35 };
 
-const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semesterId }) => {
+const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semesterId, tampilkanTandaTangan = true }) => {
   const [nilaiPerkembangan, setNilaiPerkembangan] = useState<Nilai[]>([]);
   const [nilaiIndikator, setNilaiIndikator] = useState<NilaiIndikator[]>([]);
   const [nilaiTrilogi, setNilaiTrilogi] = useState<NilaiTrilogi[]>([]);
@@ -85,6 +93,9 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
   const [kriteriaIndikator, setKriteriaIndikator] = useState<Record<number, string>>({});
   const [kriteriaTrilogi, setKriteriaTrilogi] = useState<Record<number, string>>({});
   const [namaKepalaSekolah, setNamaKepalaSekolah] = useState<string>("-");
+  const [ttdKepalaSekolah, setTtdKepalaSekolah] = useState<string>("");
+  const [ttdWaliKelas, setTtdWaliKelas] = useState<string>("");
+  const [ttdGuruPendamping, setTtdGuruPendamping] = useState<string>("");
   const [namaWaliKelas, setNamaWaliKelas] = useState<string>("-");
   // Guru Pendamping = Asisten Guru pada data kelas siswa
   const [namaGuruPendamping, setNamaGuruPendamping] = useState<string>("-");
@@ -114,6 +125,9 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
       setJenjangKelas("");
       setKota("-");
       setTitimangsa("-");
+      setTtdKepalaSekolah("");
+      setTtdWaliKelas("");
+      setTtdGuruPendamping("");
       setNamaPanggilanSiswa("");
       try {
         // Nama panggilan siswa (untuk sapaan Trilogi). Jika prop siswa dari halaman
@@ -293,10 +307,14 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
             const ksQuery = query(collection(db, "guru"), where("role", "==", "Kepala Sekolah"), where("cabang", "==", siswa.cabang));
             const ksSnap = await getDocs(ksQuery);
             if (!ksSnap.empty) {
-                const ksData = ksSnap.docs[0].data();
-                setNamaKepalaSekolah(ksData.nama);
+                // Pilih KS yang memiliki tandaTangan bila ada beberapa dokumen.
+                const ksDoc = ksSnap.docs.find((d) => !!d.data().tandaTangan) || ksSnap.docs[0];
+                const ksData = ksDoc.data();
+                setNamaKepalaSekolah(ksData.nama || "-");
+                setTtdKepalaSekolah(typeof ksData.tandaTangan === "string" ? ksData.tandaTangan : "");
             } else {
                 setNamaKepalaSekolah("-");
+                setTtdKepalaSekolah("");
             }
 
             // Fetch Kota dari Cabang
@@ -309,14 +327,22 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
             // 2. Wali Kelas (Dari data Kelas)
             const kelasQuery = query(collection(db, "kelas"), where("namaKelas", "==", siswa.kelas), where("cabang", "==", siswa.cabang));
             const kelasSnap = await getDocs(kelasQuery);
-            if (!kelasSnap.empty) {
-                const kelasData = kelasSnap.docs[0].data();
+            // Bila ada lebih dari satu dokumen kelas dengan nama+cabang sama (data duplikat),
+            // pilih dokumen yang punya penugasan guru agar nama & tanda tangan tidak kosong.
+            const kelasDoc = kelasSnap.docs.find((d) => {
+                const k = d.data();
+                return (Array.isArray(k.guruKelasIds) && k.guruKelasIds.length > 0) ||
+                    (Array.isArray(k.asistenGuruIds) && k.asistenGuruIds.length > 0) ||
+                    (Array.isArray(k.guruKelas) && k.guruKelas.length > 0);
+            }) || kelasSnap.docs[0];
+            if (kelasDoc) {
+                const kelasData = kelasDoc.data();
                 setJenjangKelas((kelasData.jenjangKelas as string) || "");
                 const dataWali = kelasData.guruKelas || kelasData.waliKelas;
                 // Handle jika waliKelas berupa array (banyak guru) atau string tunggal
                 if (Array.isArray(dataWali)) {
                     const names = dataWali.map((w: any) => typeof w === 'string' ? w : w.nama || "").join(', ');
-                    setNamaWaliKelas(names);
+                    setNamaWaliKelas(names || "-");
                 } else if (typeof dataWali === 'string') {
                     setNamaWaliKelas(dataWali);
                 } else if (typeof dataWali === 'object' && dataWali !== null) {
@@ -343,34 +369,94 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
                 setNamaGuruPendamping("-");
             }
 
-            // Nama penanda tangan diambil dari dokumen guru via ID kelas (guruKelasIds / asistenGuruIds).
-            // Tanda tangan gambar TIDAK diambil lagi — area TTD dibiarkan kosong.
-            const idsKeyWali = "guruKelasIds";
-            const idsKeyAsisten = "asistenGuruIds";
-            const kelasAkhir = (kelasSnap.docs[0]?.data() || {}) as Record<string, unknown>;
-            const waliIds = Array.isArray(kelasAkhir[idsKeyWali]) ? (kelasAkhir[idsKeyWali] as string[]) : [];
-            const asistenIds = Array.isArray(kelasAkhir[idsKeyAsisten]) ? (kelasAkhir[idsKeyAsisten] as string[]) : [];
-            const namaById = new Map<string, string>();
+            // Nama & tanda tangan penanda tangan.
+            // Sumber utama: ID dokumen guru pada data kelas (guruKelasIds / asistenGuruIds).
+            // Fallback (kelas data lama yang belum punya field ID): cari dokumen guru
+            // berdasarkan nama yang tersimpan di guruKelas / waliKelas / asistenGuru.
+            const kelasAkhir = (kelasDoc?.data() || {}) as Record<string, unknown>;
+            const asIdArray = (v: unknown): string[] => {
+                if (Array.isArray(v)) {
+                    return v
+                        .map((x) => (typeof x === "string" ? x : (x as { id?: string } | null)?.id || ""))
+                        .filter(Boolean);
+                }
+                return typeof v === "string" && v.trim() ? [v.trim()] : [];
+            };
+            const asNamaArray = (v: unknown): string[] => {
+                if (Array.isArray(v)) {
+                    return v
+                        .map((x) => (typeof x === "string" ? x : (x as { nama?: string } | null)?.nama || ""))
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                }
+                if (typeof v === "string") return v.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+                if (v && typeof v === "object") {
+                    const n = (v as { nama?: string }).nama;
+                    return typeof n === "string" && n.trim() ? [n.trim()] : [];
+                }
+                return [];
+            };
+            const waliIds = asIdArray(kelasAkhir["guruKelasIds"]);
+            const asistenIds = asIdArray(kelasAkhir["asistenGuruIds"]);
+            const waliNames = asNamaArray(kelasAkhir["guruKelas"]).length > 0
+                ? asNamaArray(kelasAkhir["guruKelas"])
+                : asNamaArray(kelasAkhir["waliKelas"]);
+            const asistenNames = asNamaArray(kelasAkhir["asistenGuru"]);
+
+            const guruById = new Map<string, { nama: string; tandaTangan: string }>();
             const cariGuruById = async (ids: string[]) => {
                 for (let i = 0; i < ids.length; i += 10) {
                     const chunk = ids.slice(i, i + 10);
                     const snap = await getDocs(query(collection(db, "guru"), where(documentId(), "in", chunk)));
                     snap.forEach(d => {
-                        const nama = d.data().nama;
-                        if (typeof nama === "string" && nama.trim()) namaById.set(d.id, nama);
+                        const g = d.data();
+                        const nama = typeof g.nama === "string" ? g.nama.trim() : "";
+                        const ttd = typeof g.tandaTangan === "string" ? g.tandaTangan.trim() : "";
+                        guruById.set(d.id, { nama, tandaTangan: ttd });
                     });
                 }
             };
             await cariGuruById(waliIds);
             await cariGuruById(asistenIds);
-            const namaWaliDariId = (waliIds[0] && namaById.get(waliIds[0])) || "";
-            const namaAsistenDariId = (asistenIds[0] && namaById.get(asistenIds[0])) || "";
-            if (namaWaliDariId) setNamaWaliKelas(namaWaliDariId);
-            if (namaAsistenDariId) {
-                setNamaGuruPendamping(namaAsistenDariId);
-            } else if (asistenIds.length > 0) {
-                // ID ada tapi dokumen guru tidak ditemukan
-                setNamaGuruPendamping("-");
+
+            // Ambil tandaTangan dari daftar nama (fallback untuk kelas tanpa field ID).
+            const ttdDariNama = async (names: string[], skipIfHasId = false): Promise<{ nama: string; ttd: string }> => {
+                for (const nama of names) {
+                    if (!nama) continue;
+                    const snap = await getDocs(query(collection(db, "guru"), where("nama", "==", nama)));
+                    const docs = skipIfHasId
+                        ? snap.docs.filter(d => !guruById.has(d.id))
+                        : snap.docs;
+                    const docTtd = docs.find(d => {
+                        const t = d.data().tandaTangan;
+                        return typeof t === "string" && t.trim() !== "";
+                    });
+                    if (docTtd) return { nama, ttd: (docTtd.data().tandaTangan as string).trim() };
+                }
+                return { nama: "", ttd: "" };
+            };
+
+            // Wali Kelas: ID utama -> fallback nama. Nama dari ID diutamakan.
+            const waliDariId = waliIds.map((id) => guruById.get(id)).find((g) => g && (g.nama || g.tandaTangan));
+            if (waliDariId?.nama) setNamaWaliKelas(waliDariId.nama);
+            let ttdWali = waliDariId?.tandaTangan || "";
+            if (!ttdWali) {
+                const fallback = await ttdDariNama(waliNames, false);
+                ttdWali = fallback.ttd;
+            }
+            setTtdWaliKelas(ttdWali);
+
+            // Guru Pendamping (Asisten Guru): ID utama -> fallback nama.
+            const asistenDariId = asistenIds.map((id) => guruById.get(id)).find((g) => g && (g.nama || g.tandaTangan));
+            if (asistenDariId?.nama) setNamaGuruPendamping(asistenDariId.nama);
+            if (asistenIds.length > 0) {
+                // ID ada tapi dokumen guru tidak ditemukan -> tetap "-" (perilaku lama)
+                if (!asistenDariId) setNamaGuruPendamping("-");
+                setTtdGuruPendamping(asistenDariId?.tandaTangan || "");
+            } else {
+                const fallback = await ttdDariNama(asistenNames, false);
+                setTtdGuruPendamping(fallback.ttd);
+                if (fallback.nama) setNamaGuruPendamping(fallback.nama);
             }
         }
 
@@ -488,6 +574,54 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
   const adaGuruPendamping = !!namaGuruPendamping && namaGuruPendamping.trim() !== "" && namaGuruPendamping.trim() !== "-";
   const namaKolomKanan = adaGuruPendamping ? namaGuruPendamping : namaKepalaSekolah;
   const labelKolomKanan = adaGuruPendamping ? "Guru Pendamping," : "Kepala Sekolah,";
+
+  // Gambar tanda tangan hanya ditampilkan bila guru memilih "Ya" lewat prop
+  // tampilkanTandaTangan dan koleksi guru punya field tandaTangan (base64/URL).
+  const ttdWaliTampil = tampilkanTandaTangan ? ttdWaliKelas : "";
+  const ttdKananTampil = tampilkanTandaTangan
+    ? (adaGuruPendamping ? ttdGuruPendamping : ttdKepalaSekolah)
+    : "";
+  const ttdKepsekTampil = tampilkanTandaTangan ? ttdKepalaSekolah : "";
+  // Stempel hanya muncul bersamaan dengan pilihan "Munculkan Tanda Tangan = Ya".
+  const stampKepsekTampil = tampilkanTandaTangan ? STAMP_SRC : "";
+
+  // Kotak area TTD: berisi gambar tanda tangan (object-contain) bila ada,
+  // atau dibiarkan kosong dengan ukuran tetap agar jarak tidak berubah.
+  // `stamp` (opsional): gambar cap/stempel yang ditumpuk di atas TTD, digeser ke kiri.
+  const renderAreaTtd = (ttd: string, stamp?: string) => (
+    <div
+      className="mx-auto flex items-center justify-center"
+      style={{ width: TTD_BOX_WIDTH, height: TTD_BOX_HEIGHT, position: "relative" }}
+    >
+      {ttd && (
+        // <img> sengaja dipakai (bukan next/image) agar dapat dirender html2canvas.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={ttd}
+          alt="Tanda tangan"
+          crossOrigin={/^https?:\/\//i.test(ttd) ? "anonymous" : undefined}
+          style={{ maxWidth: TTD_BOX_WIDTH, maxHeight: TTD_BOX_HEIGHT, width: "auto", height: "auto", objectFit: "contain" }}
+        />
+      )}
+      {stamp && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={stamp}
+          alt="Stempel"
+          style={{
+            position: "absolute",
+            left: -STAMP_OFFSET_LEFT,
+            top: "50%",
+            transform: "translateY(-50%)",
+            width: STAMP_SIZE,
+            height: STAMP_SIZE,
+            objectFit: "contain",
+            pointerEvents: "none",
+          }}
+        />
+      )}
+    </div>
+  );
 
   if (!siswa) {
     return <div className="text-center p-10">Silakan pilih siswa untuk melihat rapor.</div>;
@@ -816,20 +950,12 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
                     <tr>
                         <td className="align-top w-1/2">
                             <p className="mb-1">Wali Kelas,</p>
-                            {/* Area tanda tangan dibiarkan kosong (tanpa gambar); ukuran tetap dipertahankan */}
-                            <div
-                                className="mx-auto"
-                                style={{ width: TTD_BOX_WIDTH, height: TTD_BOX_HEIGHT }}
-                            />
+                            {renderAreaTtd(ttdWaliTampil)}
                             <p className="font-bold underline">{namaWaliKelas}</p>
                         </td>
                         <td className="align-top w-1/2">
                             <p className="mb-1">{labelKolomKanan}</p>
-                            {/* Area tanda tangan dibiarkan kosong (tanpa gambar); ukuran tetap dipertahankan */}
-                            <div
-                                className="mx-auto"
-                                style={{ width: TTD_BOX_WIDTH, height: TTD_BOX_HEIGHT }}
-                            />
+                            {renderAreaTtd(ttdKananTampil, !adaGuruPendamping ? stampKepsekTampil : undefined)}
                             <p className="font-bold underline">{namaKolomKanan}</p>
                         </td>
                     </tr>
@@ -838,11 +964,7 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
                         <tr>
                             <td colSpan={2} className="pt-12">
                                 <p className="mb-1">Kepala Sekolah</p>
-                                {/* Area tanda tangan dibiarkan kosong (tanpa gambar); ukuran tetap dipertahankan */}
-                                <div
-                                    className="mx-auto"
-                                    style={{ width: TTD_BOX_WIDTH, height: TTD_BOX_HEIGHT }}
-                                />
+                                {renderAreaTtd(ttdKepsekTampil, stampKepsekTampil)}
                                 <p className="font-bold underline">{namaKepalaSekolah}</p>
                             </td>
                         </tr>

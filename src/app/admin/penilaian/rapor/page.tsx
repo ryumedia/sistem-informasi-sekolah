@@ -80,6 +80,8 @@ const RaporPage = () => {
   const [selectedSiswaId, setSelectedSiswaId] = useState<string | null>(null);
   const [selectedKelas, setSelectedKelas] = useState<string>('');
   const [catatanGuru, setCatatanGuru] = useState<string>('');
+  // Pilihan guru: tampilkan gambar tanda tangan di rapor atau tidak
+  const [tampilkanTandaTangan, setTampilkanTandaTangan] = useState<boolean>(true);
   const [showPreview, setShowPreview] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
   const [fetchingSiswa, setFetchingSiswa] = useState(true);
@@ -427,6 +429,26 @@ const RaporPage = () => {
              className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 transition"
              placeholder="Tuliskan catatan guru mengenai perkembangan siswa di sini..."
            />
+           {/* Toggle tanda tangan */}
+           <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-3">
+             <span className="text-sm font-medium text-gray-700">Munculkan Tanda Tangan?</span>
+             <div className="inline-flex rounded-lg border border-gray-300 overflow-hidden w-fit">
+               <button
+                 type="button"
+                 onClick={() => setTampilkanTandaTangan(true)}
+                 className={`px-4 py-1.5 text-sm font-medium transition ${tampilkanTandaTangan ? 'bg-[#581c87] text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+               >
+                 Ya
+               </button>
+               <button
+                 type="button"
+                 onClick={() => setTampilkanTandaTangan(false)}
+                 className={`px-4 py-1.5 text-sm font-medium transition border-l border-gray-300 ${!tampilkanTandaTangan ? 'bg-[#581c87] text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+               >
+                 Tidak
+               </button>
+             </div>
+           </div>
         </div>
       )}
 
@@ -458,6 +480,7 @@ const RaporPage = () => {
               siswa={selectedSiswa} 
               catatanGuru={catatanGuru} 
               semesterId={selectedSemesterId}
+              tampilkanTandaTangan={tampilkanTandaTangan}
             />
           </div>
         </div>
