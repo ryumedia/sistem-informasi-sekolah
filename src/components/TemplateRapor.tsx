@@ -974,12 +974,12 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
                         <td className="align-top w-1/2">
                             <p className="mb-1">Wali Kelas,</p>
                             {renderAreaTtd(ttdWaliTampil)}
-                            <p className="font-bold underline">{namaWaliKelas}</p>
+                            <p className="font-bold">{namaWaliKelas}</p>
                         </td>
                         <td className="align-top w-1/2">
                             <p className="mb-1">{labelKolomKanan}</p>
                             {renderAreaTtd(ttdKananTampil, !adaGuruPendamping ? stampKepsekTampil : undefined)}
-                            <p className="font-bold underline">{namaKolomKanan}</p>
+                            <p className="font-bold">{namaKolomKanan}</p>
                         </td>
                     </tr>
                     {/* Baris 2: Kepala Sekolah (tengah) — hanya jika ada Guru Pendamping */}
@@ -988,7 +988,7 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
                             <td colSpan={2} className="pt-12">
                                 <p className="mb-1">Kepala Sekolah</p>
                                 {renderAreaTtd(ttdKepsekTampil, stampKepsekTampil)}
-                                <p className="font-bold underline">{namaKepalaSekolah}</p>
+                                <p className="font-bold">{namaKepalaSekolah}</p>
                             </td>
                         </tr>
                     )}

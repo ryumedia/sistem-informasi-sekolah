@@ -55,6 +55,12 @@ const CONTENT_H_MM = PAGE_H_MM - PRINT_MARGIN[0] - PRINT_MARGIN[2]; // 262mm
  * lebar 180mm, tanpa padding/min-height layar. Dikembalikan setelah cetak.
  * Tanpa ini, rapor 210mm lebih lebar dari container html2pdf (180mm) sehingga
  * sisi kanan tabel terpotong.
+ *
+ * Selain itu, blok terakhir (TTD) diberi padding bawah saat cetak: tanpa ini
+ * blok TTD menempel ke tepi bawah kanvas html2canvas sehingga bagian bawah
+ * huruf terakhir (mis. nama Kepala Sekolah) terpotong. Padding diberikan pada
+ * BLOK TTD (bukan pada .rapor-print-view) agar ikut dihitung preventBlockSplits:
+ * blok pindah utuh bila tidak cukup, bukan meluber ke halaman baru.
  */
 const preparePrintLayout = (root: HTMLElement): (() => void) => {
   const rapor = root.querySelector<HTMLElement>('.rapor-print-view');
@@ -71,12 +77,24 @@ const preparePrintLayout = (root: HTMLElement): (() => void) => {
   rapor.style.minHeight = '0';
   rapor.style.margin = '0';
   rapor.style.boxShadow = 'none';
+
+  // Padding bawah pada blok terakhir (TTD) supaya nama paling bawah tidak
+  // terpotong di tepi kanvas html2canvas. Diberikan pada BLOK TTD; tetapi
+  // jika sisa ruang halaman di bawah blok terlalu sempit (< 4mm), blok TTD
+  // dipindah utuh ke halaman baru oleh preventBlockSplits (yang melihat
+  // padding ini) sehingga tetap ada ruang untuk padding.
+  const lastBlock = rapor.lastElementChild as HTMLElement | null;
+  const prevLastPad = lastBlock ? lastBlock.style.paddingBottom : '';
+  if (lastBlock && !lastBlock.classList.contains(PAGEBREAK_CLASS)) {
+    lastBlock.style.paddingBottom = '4mm';
+  }
   return () => {
     rapor.style.width = prev.width;
     rapor.style.padding = prev.padding;
     rapor.style.minHeight = prev.minHeight;
     rapor.style.margin = prev.margin;
     rapor.style.boxShadow = prev.boxShadow;
+    if (lastBlock) lastBlock.style.paddingBottom = prevLastPad;
   };
 };
 
@@ -270,6 +288,62 @@ const chunkLongSections = (root: HTMLElement, canvasScale = 1): (() => void) => 
 
   return () => {
     undo.reverse().forEach((fn) => fn());
+  };
+};
+
+/**
+ * Cegah blok terpotong di batas halaman (mis. tabel Tanda Tangan di bagian
+ * terakhir: Antropometri + Kehadiran + Catatan Guru + TTD). Bagian terakhir
+ * sengaja tidak diberi penanda antar bloknya, tetapi jika salah satu blok
+ * jatuh melintasi batas halaman, blok itu akan terpotong — nama Kepala
+ * Sekolah yang ada di baris paling bawah tabel TTD ikut terpotong.
+ *
+ * Fungsi ini menyisipkan penanda pindah halaman SEBELUM blok yang akan
+ * melintasi batas, lalu langsung mengisi tinggi penanda = sisa halaman,
+ * sehingga seluruh blok mulai utuh di halaman baru.
+ *
+ * Dipanggil SETELAH fillPageBreakHeights (penanda yang ada sudah berukuran),
+ * dan bekerja di DOM asli (posisi diukur ulang tiap iterasi).
+ */
+const preventBlockSplits = (root: HTMLElement, canvasScale = 1): (() => void) => {
+  const rapor = root.querySelector<HTMLElement>('.rapor-print-view');
+  if (!rapor) return () => {};
+  const raporRect = rapor.getBoundingClientRect();
+  const canvasW = Math.floor(Math.ceil(raporRect.width) * canvasScale);
+  const pageH = Math.floor(canvasW * (CONTENT_H_MM / CONTENT_W_MM)) / canvasScale;
+  const raporTop = raporRect.top;
+  const EPS = 2;
+  const inserted: HTMLElement[] = [];
+
+  const children = Array.from(rapor.children).filter(
+    (el): el is HTMLElement => el instanceof HTMLElement && !el.classList.contains(PAGEBREAK_CLASS)
+  );
+  for (const child of children) {
+    const r = child.getBoundingClientRect();
+    const h = r.height;
+    // Blok yang lebih tinggi dari 1 halaman tidak mungkin muat utuh — biarkan.
+    if (h > pageH) continue;
+    const top = r.top - raporTop;
+    const bottom = r.bottom - raporTop;
+    const mod = top % pageH;
+    // Sudah di awal halaman (atau sangat dekat) -> tidak terpotong.
+    if (mod <= EPS) continue;
+    const boundary = (Math.floor(top / pageH) + 1) * pageH;
+    // Blok melintasi batas halaman -> pindahkan utuh ke halaman berikutnya.
+    // (Padding bawah 4mm pada blok TTD sudah termasuk dalam tinggi blok, jadi
+    // kondisi ini juga menangkap blok yang teks terakhirnya terlalu dekat tepi.)
+    if (bottom > boundary + EPS) {
+      const marker = document.createElement('div');
+      marker.className = PAGEBREAK_CLASS;
+      marker.setAttribute('aria-hidden', 'true');
+      marker.style.height = `${Math.ceil(pageH - mod)}px`;
+      rapor.insertBefore(marker, child);
+      inserted.push(marker);
+    }
+  }
+
+  return () => {
+    inserted.forEach((m) => m.remove());
   };
 };
 
@@ -517,6 +591,7 @@ const RaporPage = () => {
       let restorePageBreaks: () => void = () => {};
       let restorePrintLayout: () => void = () => {};
       let restoreChunks: () => void = () => {};
+      let restoreSplits: () => void = () => {};
       // Give UI a moment to update
       await new Promise(resolve => setTimeout(resolve, 100));
       try {
@@ -527,11 +602,13 @@ const RaporPage = () => {
         
         // Sesuaikan rapor dengan area konten cetak (180mm), pecah bagian yang
         // lebih dari 1 halaman, lalu hitung tinggi penanda pindah halaman
-        // setelah layout cetak aktif.
+        // setelah layout cetak aktif. Terakhir, cegah blok (mis. TTD) terpotong
+        // di batas halaman.
         try {
           restorePrintLayout = preparePrintLayout(element);
           restoreChunks = chunkLongSections(element, 2);
           restorePageBreaks = fillPageBreakHeights(element, 2);
+          restoreSplits = preventBlockSplits(element, 2);
         } catch (e) {
           console.error("Gagal mengatur pindah halaman:", e);
         }
@@ -582,6 +659,7 @@ const RaporPage = () => {
         console.error("Print error:", err);
         alert("Gagal mencetak PDF.");
       } finally {
+        try { restoreSplits(); } catch { /* abaikan */ }
         try { restorePageBreaks(); } catch { /* abaikan */ }
         try { restoreChunks(); } catch { /* abaikan */ }
         try { restorePrintLayout(); } catch { /* abaikan */ }
