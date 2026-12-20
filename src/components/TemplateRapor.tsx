@@ -722,6 +722,17 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
         padding: 0 !important;
       }
 
+      /* Penanda pindah halaman antar bagian. Di layar tinggi 0 (tidak terlihat);
+         saat Cetak PDF tingginya diisi 1 halaman penuh oleh fillPageBreakHeights
+         di rapor/page.tsx, sehingga bagian berikutnya mulai di halaman baru. */
+      .rapor-print-view .rapor-page-break {
+        height: 0;
+        overflow: hidden;
+        margin: 0;
+        padding: 0;
+        border: none;
+      }
+
       @media print {
         @page {
           size: A4;
@@ -762,7 +773,7 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
     `}</style>
     <div className="rapor-print-view bg-white font-sans text-[#111827] mx-auto shadow-lg" style={{ width: '210mm', minHeight: '297mm', padding: '15mm', boxSizing: 'border-box', borderSpacing: 0 }}>
       {/* Tahap Perkembangan */}
-      <div className="mb-6 break-inside-avoid">
+      <div className="mb-6">
         <h3 className="text-lg font-bold text-[#581c87] mb-2 border-b-2 border-[#f3f4f6] pb-1">
           Tahap Perkembangan {siswa.nama}
           {jenjangUsia && (
@@ -801,9 +812,13 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
         </table>
       </div>
 
-      {/* Indikator Belajar (tidak ditampilkan untuk Playgroup) */}
+      {/* Indikator Belajar (tidak ditampilkan untuk Playgroup)
+           Penanda pindah halaman ikut di dalam kondisi ini agar untuk Playgroup
+           tidak ada dua penanda berurutan (yang bisa menimbulkan halaman kosong). */}
       {!isPlaygroup && (
-        <div className="mb-6 break-inside-avoid">
+        <>
+          <div className="rapor-page-break" aria-hidden="true" />
+          <div className="mb-6">
           <h3 className="text-lg font-bold text-[#581c87] mb-2 border-b-2 border-[#f3f4f6] pb-1">Indikator Belajar</h3>
           <table className="w-full text-xs border-collapse border border-[#d1d5db] rounded-lg overflow-hidden">
             <thead className="bg-[#581c87] text-[#ffffff]">
@@ -836,11 +851,15 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
               )}
             </tbody>
           </table>
-        </div>
+          </div>
+        </>
       )}
 
+      {/* Pindah halaman sebelum Trilogi Mainriang */}
+      <div className="rapor-page-break" aria-hidden="true" />
+
       {/* Trilogi Mainriang */}
-      <div className="mb-6 break-inside-avoid">
+      <div className="mb-6">
         <h3 className="text-lg font-bold text-[#581c87] mb-2 border-b-2 border-[#f3f4f6] pb-1">Trilogi Mainriang</h3>
         {groupedTrilogi.size === 0 ? (
           <p className="text-xs italic text-[#6b7280]">Tidak ada data penilaian.</p>
@@ -856,11 +875,11 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
                   {/* Judul grup = satu <td> biasa dengan padding (pola yang sudah terbukti
                       rata tengah di rapor). Cat oranye dari background sel, bukan lapisan
                       yang ditumpuk. */}
-                  <tr className="break-inside-avoid">
+                  <tr>
                     <td colSpan={2} className="trilogi-group-cell">{trilogi}</td>
                   </tr>
                   {items.map((item, idx) => (
-                    <tr key={idx} className="break-inside-avoid">
+                    <tr key={idx}>
                       <td className="trilogi-mark-cell">•</td>
                       <td className="trilogi-item-cell">
                         {item.habit && (
@@ -880,8 +899,12 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
         )}
       </div>
 
+      {/* Pindah halaman sebelum Antropometri
+           Antropometri + Kehadiran + Catatan Guru + Tanda Tangan = SATU bagian */}
+      <div className="rapor-page-break" aria-hidden="true" />
+
       {/* Antropometri */}
-      <div className="mb-6 break-inside-avoid">
+      <div className="mb-6">
         <h3 className="text-lg font-bold text-[#581c87] mb-2 border-b-2 border-[#f3f4f6] pb-1">Antropometri</h3>
         <table className="w-full text-xs border-collapse border border-[#d1d5db] rounded-lg overflow-hidden">
           <tbody>
@@ -903,7 +926,7 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
 
       {/* Kehadiran (tidak ditampilkan untuk Playgroup) */}
       {!isPlaygroup && (
-        <div className="mb-6 break-inside-avoid">
+        <div className="mb-6">
           <h3 className="text-lg font-bold text-[#581c87] mb-2 border-b-2 border-[#f3f4f6] pb-1">Kehadiran</h3>
           <table className="w-full text-xs border-collapse border border-[#d1d5db] rounded-lg overflow-hidden">
             <tbody>
@@ -925,7 +948,7 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
       )}
 
       {/* Catatan Guru */}
-      <div className="mb-6 break-inside-avoid">
+      <div className="mb-6">
         <h3 className="text-lg font-bold text-[#581c87] mb-2 border-b-2 border-[#f3f4f6] pb-1">Catatan Guru</h3>
         <p className="text-justify indent-6 text-sm whitespace-pre-line">
           {catatanGuru}
@@ -935,7 +958,7 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
        {/* TTD
            Memakai tabel (bukan flex/div) karena html2canvas yang dipakai
            html2pdf lebih stabil menghitung posisi sel tabel saat render PDF. */}
-       <div className="pt-8 break-inside-avoid text-sm">
+       <div className="pt-8 text-sm">
             <table className="w-full border-collapse text-center" style={{ tableLayout: 'fixed' }}>
                 <tbody>
                     {/* Baris 0: Kota & Titimangsa (tengah, di atas kedua kolom) */}

@@ -36,6 +36,243 @@ interface Html2PdfOptions {
 }
 
 
+// Penanda pindah halaman di dalam TemplateRapor.
+// Elemen ".rapor-page-break" adalah pengisi; tingginya dihitung oleh
+// fillPageBreakHeights() supaya bagian setelahnya mulai tepat di halaman baru.
+const PAGEBREAK_CLASS = 'rapor-page-break';
+
+// Layout cetak (mm). Margin html2pdf dipakai agar setiap halaman punya ruang
+// atas/bawah; margin bawah 20mm memberi ruang untuk footer yang digambar jsPDF
+// di y = 290mm, sehingga isi halaman tidak menabrak footer.
+const PRINT_MARGIN: [number, number, number, number] = [15, 15, 20, 15]; // top, left, bottom, right
+const PAGE_W_MM = 210;
+const PAGE_H_MM = 297;
+const CONTENT_W_MM = PAGE_W_MM - PRINT_MARGIN[1] - PRINT_MARGIN[3]; // 180mm
+const CONTENT_H_MM = PAGE_H_MM - PRINT_MARGIN[0] - PRINT_MARGIN[2]; // 262mm
+
+/**
+ * Siapkan tampilan rapor agar pas dengan area konten html2pdf (180mm):
+ * lebar 180mm, tanpa padding/min-height layar. Dikembalikan setelah cetak.
+ * Tanpa ini, rapor 210mm lebih lebar dari container html2pdf (180mm) sehingga
+ * sisi kanan tabel terpotong.
+ */
+const preparePrintLayout = (root: HTMLElement): (() => void) => {
+  const rapor = root.querySelector<HTMLElement>('.rapor-print-view');
+  if (!rapor) return () => {};
+  const prev = {
+    width: rapor.style.width,
+    padding: rapor.style.padding,
+    minHeight: rapor.style.minHeight,
+    margin: rapor.style.margin,
+    boxShadow: rapor.style.boxShadow,
+  };
+  rapor.style.width = `${CONTENT_W_MM}mm`;
+  rapor.style.padding = '0';
+  rapor.style.minHeight = '0';
+  rapor.style.margin = '0';
+  rapor.style.boxShadow = 'none';
+  return () => {
+    rapor.style.width = prev.width;
+    rapor.style.padding = prev.padding;
+    rapor.style.minHeight = prev.minHeight;
+    rapor.style.margin = prev.margin;
+    rapor.style.boxShadow = prev.boxShadow;
+  };
+};
+
+/**
+ * Atur tinggi tiap penanda pindah halaman agar bagian setelahnya SELALU mulai
+ * tepat di awal halaman baru, walaupun bagian sebelumnya belum penuh.
+ *
+ * Cara hitung:
+ * - Saat cetak, rapor selebar area konten (180mm). html2pdf memotong kanvas
+ *   per halaman dengan pxPageHeight = floor(canvasWidth * inner.ratio), dengan
+ *   inner.ratio = tinggi area konten / lebar area konten = 262/180.
+ * - Tiap penanda diukur SETELAH penanda sebelumnya diperbesar (di clone tersembunyi
+ *   yang sama), lalu diisi sampai bagian berikutnya jatuh tepat di awal halaman
+ *   berikutnya (k x pageH). Margin atas halaman sudah ditangani margin html2pdf.
+ * - Tinggi penanda dikembalikan setelah PDF selesai dibuat (preview tetap normal).
+ */
+const fillPageBreakHeights = (root: HTMLElement, canvasScale = 1): (() => void) => {
+  const rapor = root.querySelector<HTMLElement>('.rapor-print-view');
+  if (!rapor) return () => {};
+  const markers = Array.from(root.querySelectorAll<HTMLElement>(`.${PAGEBREAK_CLASS}`));
+  if (markers.length === 0) return () => {};
+  const previous = markers.map((m) => m.style.height);
+
+  // Clone tersembunyi dengan ukuran sama seperti rapor saat dicetak (180mm,
+  // tanpa padding).
+  const host = document.createElement('div');
+  host.style.cssText =
+    'position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;' +
+    `width:${CONTENT_W_MM}mm;margin:0;padding:0;box-sizing:border-box;`;
+  const clone = rapor.cloneNode(true) as HTMLElement;
+  clone.style.width = `${CONTENT_W_MM}mm`;
+  clone.style.padding = '0';
+  clone.style.margin = '0';
+  clone.style.minHeight = '0';
+  host.appendChild(clone);
+  document.body.appendChild(host);
+
+  try {
+    const cloneMarkers = Array.from(clone.querySelectorAll<HTMLElement>(`.${PAGEBREAK_CLASS}`));
+    const cloneRect = clone.getBoundingClientRect();
+    // Samakan persis dengan html2pdf/html2canvas:
+    // - html2canvas: options.width = Math.ceil(lebar elemen), canvas.width = floor(width x scale)
+    // - html2pdf  : pxPageHeight = floor(canvas.width x inner.ratio),
+    //               inner.ratio = 262/180 (tinggi/lebar area konten)
+    // - dalam CSS px: pageH = pxPageHeight / scale
+    const canvasW = Math.floor(Math.ceil(cloneRect.width) * canvasScale);
+    const pageH = Math.floor(canvasW * (CONTENT_H_MM / CONTENT_W_MM)) / canvasScale;
+    const hostTop = cloneRect.top;
+
+    for (let i = 0; i < cloneMarkers.length; i++) {
+      const cm = cloneMarkers[i];
+      const markerTop = cm.getBoundingClientRect().top - hostTop;
+      // PENTING: toleransi ±2px di sekitar batas halaman. Jika bagian sebelumnya
+      // berakhir tepat di batas halaman (mis. markerTop = pageH + 0.3), rumus
+      // Math.ceil(markerTop / pageH) akan menghasilkan k = 2 -> pengisi ~1 halaman
+      // penuh -> muncul HALAMAN KOSONG di antaranya. Dengan toleransi ini,
+      // posisi yang sudah di (atau sangat dekat dengan) awal halaman tidak diisi.
+      const EPS = 2;
+      const mod = markerTop % pageH;
+      // - mod <= EPS  : sudah di awal halaman -> tidak perlu pengisi.
+      // - mod > EPS   : isi sisa halaman agar bagian berikutnya mulai di awal
+      //                 halaman baru.
+      const height = mod <= EPS ? 0 : Math.ceil(pageH - mod);
+      cm.style.height = `${height}px`;
+      if (markers[i]) markers[i].style.height = `${height}px`;
+    }
+  } finally {
+    document.body.removeChild(host);
+  }
+
+  return () => {
+    markers.forEach((m, i) => { m.style.height = previous[i]; });
+  };
+};
+
+/**
+ * Pecah bagian yang lebih tinggi dari 1 halaman menjadi beberapa "chunk" di
+ * DOM cetak, supaya tiap chunk muat di area konten (262mm). Tanpa ini, html2pdf
+ * memotong kanvas 277mm dari tepi atas margin — halaman lanjutan mulai di y=0
+ * dan isi bagian bawahnya jatuh ke zona footer.
+ *
+ * Setiap chunk = <div class="rapor-page-break"> + salinan wadah bagian yang berisi
+ * judul asli + tabel dengan header + sebagian baris. Chunk terakhir tetap memakai
+ * elemen asli. Semua perubahan dikembalikan setelah cetak.
+ */
+const chunkLongSections = (root: HTMLElement, canvasScale = 1): (() => void) => {
+  const rapor = root.querySelector<HTMLElement>('.rapor-print-view');
+  if (!rapor) return () => {};
+  const width = rapor.getBoundingClientRect().width || 1;
+  const canvasW = Math.floor(Math.ceil(width) * canvasScale);
+  // Kurangi sedikit (1mm) agar pembulatan piksel tidak membuat chunk meluber.
+  const maxH = (Math.floor(canvasW * (CONTENT_H_MM / CONTENT_W_MM)) / canvasScale) - (96 / 25.4);
+
+  // Hanya wadah bagian langsung dari rapor yang punya tabel (div bagian: h3 + table).
+  const sections = Array.from(rapor.children).filter(
+    (el): el is HTMLElement => el instanceof HTMLElement && !el.classList.contains(PAGEBREAK_CLASS) && el.querySelector('table') !== null
+  );
+
+  const undo: (() => void)[] = [];
+  sections.forEach((section) => {
+    // Bagian yang tinggi menyatu dengan elemen berikutnya
+    const table = section.querySelector('table') as HTMLTableElement | null;
+    const tbody = table?.querySelector('tbody');
+    if (!table || !tbody) return;
+    const rows = Array.from(tbody.rows);
+    if (rows.length === 0) return;
+    const sectionH = section.getBoundingClientRect().height;
+    // Margin bawah bagian ikut memakan ruang halaman! Tanpa memperhitungkan ini,
+    // bagian yang tingginya 982px + margin 24px = 1006px dianggap muat (maxH 987)
+    // sehingga tidak dipecah — penandanya lalu jatuh 15px di halaman berikutnya
+    // dan diisi hampir 1 halaman penuh → HALAMAN KOSONG.
+    const sectionMb = parseFloat(getComputedStyle(section).marginBottom) || 0;
+    if (sectionH + sectionMb <= maxH) return;
+
+    const heading = Array.from(section.children).find(
+      (c): c is HTMLElement => c instanceof HTMLElement && /^H[1-6]$/.test(c.tagName)
+    );
+    const headingH = heading ? heading.getBoundingClientRect().height + (parseFloat(getComputedStyle(heading).marginBottom) || 0) : 0;
+    const thead = table.tHead;
+    const theadH = thead ? thead.getBoundingClientRect().height : 0;
+
+    // Ukur tinggi kumulatif baris untuk menentukan batas chunk (dalam CSS px).
+    // Sertakan sectionMb supaya chunk terakhir + margin tetap di dalam 1 halaman.
+    const rowHs = rows.map((r) => r.getBoundingClientRect().height);
+    const chunks: number[][] = [];
+    let cur: number[] = [];
+    let curH = 0;
+    rows.forEach((_, i) => {
+      const rh = rowHs[i];
+      if (cur.length > 0 && curH + headingH + theadH + rh + sectionMb > maxH) {
+        chunks.push(cur);
+        cur = [];
+        curH = 0;
+      }
+      cur.push(i);
+      curH += rh;
+    });
+    if (cur.length > 0) chunks.push(cur);
+    if (chunks.length <= 1) return;
+
+    const parent = section.parentNode;
+    if (!parent) return;
+
+    // Pindahkan semua baris ke array agar mudah dibagi.
+    const rowEls = rows;
+    tbody.innerHTML = '';
+    chunks[0].forEach((i) => tbody.appendChild(rowEls[i]));
+
+    const clones: HTMLElement[] = [];
+    const markers: HTMLElement[] = [];
+    const anchor = section.nextSibling;
+    for (let ci = 1; ci < chunks.length; ci++) {
+      const clone = section.cloneNode(false) as HTMLElement;
+      clone.className = section.className;
+      clone.removeAttribute('data-section');
+      // Judul kloning: tambahkan "(lanjutan) " pada heading.
+      if (heading) {
+        const nh = heading.cloneNode(true) as HTMLElement;
+        nh.insertBefore(document.createTextNode('(lanjutan) '), nh.firstChild);
+        clone.appendChild(nh);
+      }
+      const nt = table.cloneNode(false) as HTMLTableElement;
+      nt.className = table.className;
+      nt.removeAttribute('style');
+      // Salin struktur tabel non-baris (colgroup, thead) agar lebar kolom &
+      // header chunk lanjutan sama dengan tabel aslinya (penting untuk tabel
+      // Trilogi yang memakai colgroup).
+      Array.from(table.children).forEach((child) => {
+        if (child.tagName === 'TBODY') return;
+        nt.appendChild(child.cloneNode(true));
+      });
+      const nbody = document.createElement('tbody');
+      chunks[ci].forEach((i) => nbody.appendChild(rowEls[i]));
+      nt.appendChild(nbody);
+      clone.appendChild(nt);
+      const marker = document.createElement('div');
+      marker.className = PAGEBREAK_CLASS;
+      marker.setAttribute('aria-hidden', 'true');
+      parent.insertBefore(marker, anchor);
+      parent.insertBefore(clone, anchor);
+      markers.push(marker);
+      clones.push(clone);
+    }
+    undo.push(() => {
+      // Kembalikan semua baris ke tbody asli dan hapus clone + penanda.
+      chunks.forEach((c) => c.forEach((i) => tbody.appendChild(rowEls[i])));
+      clones.forEach((c) => c.remove());
+      markers.forEach((m) => m.remove());
+    });
+  });
+
+  return () => {
+    undo.reverse().forEach((fn) => fn());
+  };
+};
+
 interface Siswa {
   id: string;
   nama: string;
@@ -277,6 +514,9 @@ const RaporPage = () => {
   const handlePrint = async () => {
     if (typeof window !== "undefined" && componentRef.current) {
       setIsPrinting(true);
+      let restorePageBreaks: () => void = () => {};
+      let restorePrintLayout: () => void = () => {};
+      let restoreChunks: () => void = () => {};
       // Give UI a moment to update
       await new Promise(resolve => setTimeout(resolve, 100));
       try {
@@ -285,8 +525,22 @@ const RaporPage = () => {
         const html2pdf = module.default || module;
         const element = componentRef.current;
         
+        // Sesuaikan rapor dengan area konten cetak (180mm), pecah bagian yang
+        // lebih dari 1 halaman, lalu hitung tinggi penanda pindah halaman
+        // setelah layout cetak aktif.
+        try {
+          restorePrintLayout = preparePrintLayout(element);
+          restoreChunks = chunkLongSections(element, 2);
+          restorePageBreaks = fillPageBreakHeights(element, 2);
+        } catch (e) {
+          console.error("Gagal mengatur pindah halaman:", e);
+        }
+
         const opt: any = {
-          margin: 10,
+          // Margin cetak: atas 15mm, kiri/kanan 15mm, bawah 20mm (ruang footer).
+          // Tiap halaman punya ruang kembali setelah dipotong html2pdf, sehingga
+          // isi halaman lanjutan tidak menabrak footer di y = 290mm.
+          margin: PRINT_MARGIN,
           filename: `Rapor_${selectedSiswa?.nama || 'Siswa'}_${new Date().getTime()}.pdf`,
           image: { type: 'jpeg', quality: 0.98 },
           html2canvas: { 
@@ -296,7 +550,11 @@ const RaporPage = () => {
             backgroundColor: '#ffffff' // Memaksa background putih hex
           },
           jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-          pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+          // Pindah halaman sudah diatur lewat tinggi penanda (.rapor-page-break).
+          // Jangan pakai mode 'avoid-all' lagi: itu menandai SEMUA elemen sebagai
+          // "jangan dipotong" sehingga bagian yang tidak cukup muat di halaman
+          // justru digeser / menghasilkan halaman kosong.
+          pagebreak: { mode: ['css', 'legacy'] }
         };
 
         // Pisahkan worker agar bisa memanggil .save() setelah manipulasi selesai
@@ -310,12 +568,12 @@ const RaporPage = () => {
             semesterList.find(s => s.id === selectedSemesterId)?.namaPeriode || "-";
           // Footer: "<halaman> - Nama | Kelas | Semester"
           const footerText = `${siswaName} | ${namaKelas} | ${namaSemester}`;
-          
+
           for (let i = 1; i <= totalPages; i++) {
             pdf.setPage(i);
             pdf.setFontSize(9);
             pdf.setTextColor(150);
-            pdf.text(`${i} - ${footerText}`, 10, 292);
+            pdf.text(`${i} - ${footerText}`, 15, 290);
           }
         });
 
@@ -324,6 +582,9 @@ const RaporPage = () => {
         console.error("Print error:", err);
         alert("Gagal mencetak PDF.");
       } finally {
+        try { restorePageBreaks(); } catch { /* abaikan */ }
+        try { restoreChunks(); } catch { /* abaikan */ }
+        try { restorePrintLayout(); } catch { /* abaikan */ }
         setIsPrinting(false);
       }
     }
