@@ -903,49 +903,60 @@ const TemplateRapor: React.FC<TemplateRaporProps> = ({ siswa, catatanGuru, semes
            Antropometri + Kehadiran + Catatan Guru + Tanda Tangan = SATU bagian */}
       <div className="rapor-page-break" aria-hidden="true" />
 
-      {/* Antropometri */}
+      {/* Antropometri (kiri) & Kehadiran (kanan) dalam SATU baris.
+           Memakai tabel pembungkus (bukan flex) agar stabil di html2canvas, sama
+           seperti TTD. Kehadiran tidak ditampilkan untuk Playgroup; pada kasus itu
+           kolom kanan dibiarkan kosong sehingga Antropometri tetap di kiri. */}
       <div className="mb-6">
-        <h3 className="text-lg font-bold text-[#581c87] mb-2 border-b-2 border-[#f3f4f6] pb-1">Antropometri</h3>
-        <table className="w-full text-xs border-collapse border border-[#d1d5db] rounded-lg overflow-hidden">
+        <table className="w-full border-collapse" style={{ tableLayout: 'fixed' }}>
           <tbody>
-            <tr className="bg-[#ffffff]">
-              <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Berat Badan</div></td>
-              <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.beratBadan || "-"} kg</div></td>
-            </tr>
-            <tr className="row-accent">
-              <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Tinggi Badan</div></td>
-              <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.tinggiBadan || "-"} cm</div></td>
-            </tr>
-            <tr className="bg-[#ffffff]">
-              <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Lingkar Kepala</div></td>
-              <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.lingkarKepala || "-"} cm</div></td>
+            <tr>
+              <td className="align-top" style={{ width: '50%', paddingRight: '12px', verticalAlign: 'top' }}>
+                <h3 className="text-lg font-bold text-[#581c87] mb-2 border-b-2 border-[#f3f4f6] pb-1">Antropometri</h3>
+                <table className="w-full text-xs border-collapse border border-[#d1d5db] rounded-lg overflow-hidden">
+                  <tbody>
+                    <tr className="bg-[#ffffff]">
+                      <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Berat Badan</div></td>
+                      <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.beratBadan || "-"} kg</div></td>
+                    </tr>
+                    <tr className="row-accent">
+                      <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Tinggi Badan</div></td>
+                      <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.tinggiBadan || "-"} cm</div></td>
+                    </tr>
+                    <tr className="bg-[#ffffff]">
+                      <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Lingkar Kepala</div></td>
+                      <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.lingkarKepala || "-"} cm</div></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </td>
+              <td className="align-top" style={{ width: '50%', paddingLeft: '12px', verticalAlign: 'top' }}>
+                {!isPlaygroup && (
+                  <>
+                    <h3 className="text-lg font-bold text-[#581c87] mb-2 border-b-2 border-[#f3f4f6] pb-1">Kehadiran</h3>
+                    <table className="w-full text-xs border-collapse border border-[#d1d5db] rounded-lg overflow-hidden">
+                      <tbody>
+                        <tr className="bg-[#ffffff]">
+                          <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Sakit</div></td>
+                          <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.sakit || 0} hari</div></td>
+                        </tr>
+                        <tr className="row-accent">
+                          <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Ijin</div></td>
+                          <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.ijin || 0} hari</div></td>
+                        </tr>
+                        <tr className="bg-[#ffffff]">
+                          <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Tanpa Keterangan</div></td>
+                          <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.alpa || 0} hari</div></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </>
+                )}
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
-
-      {/* Kehadiran (tidak ditampilkan untuk Playgroup) */}
-      {!isPlaygroup && (
-        <div className="mb-6">
-          <h3 className="text-lg font-bold text-[#581c87] mb-2 border-b-2 border-[#f3f4f6] pb-1">Kehadiran</h3>
-          <table className="w-full text-xs border-collapse border border-[#d1d5db] rounded-lg overflow-hidden">
-            <tbody>
-              <tr className="bg-[#ffffff]">
-                <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Sakit</div></td>
-                <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.sakit || 0} hari</div></td>
-              </tr>
-              <tr className="row-accent">
-                <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Ijin</div></td>
-                <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.ijin || 0} hari</div></td>
-              </tr>
-              <tr className="bg-[#ffffff]">
-                <td className="border border-[#d1d5db] p-2 align-middle"><div style={cellBoxSingle}>Tanpa Keterangan</div></td>
-                <td className="border border-[#d1d5db] p-2 text-center font-bold align-middle"><div style={cellTextRight}>{infoTambahan?.alpa || 0} hari</div></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      )}
 
       {/* Catatan Guru */}
       <div className="mb-6">
