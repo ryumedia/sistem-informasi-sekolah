@@ -340,7 +340,7 @@ export default function PendaftaranSiswaBaruPage() {
           {isProgramFull && (
             <div className="bg-red-50 border border-red-300 rounded-xl p-4">
               <p className="text-sm text-red-800">
-                <span className="font-semibold">Peringatan:</span> Kuota untuk Cabang dan Program ini sudah Full. Anak anda akan masuk dalam Daftar Tunggu Pendaftaran. Jika sampai Januari 2027 status Ananda masih dalam daftar tunggu, maka uang pendaftaran akan dikembalikan 100%.
+                <span className="font-semibold">Peringatan:</span> Kuota untuk Cabang dan Program ini sudah Full. Anak anda akan masuk dalam Daftar Tunggu Pendaftaran. Jika Batal atau tidak mendapatkan kursi, maka uang pendaftaran akan dikembalikan 100%.
               </p>
             </div>
           )}
