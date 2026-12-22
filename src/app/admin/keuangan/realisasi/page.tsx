@@ -580,7 +580,12 @@ export default function RealisasiPage() {
               currentItems.map((item, index) => (
                 <tr key={item.id} className="hover:bg-gray-50">
                   <td className="p-4">{indexOfFirstItem + index + 1}</td>
-                  <td className="p-4 font-medium text-gray-900">{item.pengaju}</td>
+                  <td className="p-4">
+                    <div className="font-medium text-gray-900">{item.pengaju}</div>
+                    {item.tanggal && (
+                      <div className="text-xs text-gray-500 mt-0.5">{item.tanggal}</div>
+                    )}
+                  </td>
                   <td className="p-4">
                     <div className="font-medium text-gray-900">{item.barang}</div>
                     <div className="text-xs text-gray-500">{item.nomenklatur}</div>
