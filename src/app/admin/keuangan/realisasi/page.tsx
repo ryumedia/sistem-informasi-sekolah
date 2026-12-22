@@ -4,7 +4,7 @@
 import { useState, useEffect } from "react";
 import { db, auth, storage } from "@/lib/firebase";
 import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
-import { collection, getDocs, query, orderBy, where, doc, updateDoc, addDoc, limit } from "firebase/firestore";
+import { collection, getDocs, query, orderBy, where, doc, updateDoc, addDoc, limit, startAfter, QueryDocumentSnapshot, DocumentData, QueryConstraint } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
 import { setBadgeCounts } from "@/lib/badgeCounts";
@@ -50,6 +50,10 @@ export default function RealisasiPage() {
   const [cabangList, setCabangList] = useState<any[]>([]);
   const [nomenklaturList, setNomenklaturList] = useState<any[]>([]);
   const [dataList, setDataList] = useState<Pengajuan[]>([]);
+  // Dokumen terakhir yang dimuat, untuk mengambil halaman berikutnya (startAfter).
+  const [nextCursor, setNextCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<any>(null);
 
@@ -157,37 +161,46 @@ export default function RealisasiPage() {
     return () => unsubscribe();
   }, []);
 
+  // Susun constraint query pengajuan sesuai role & filter cabang yang aktif.
+  // Dipakai untuk halaman pertama (fetchData) maupun halaman berikutnya (loadMore).
+  const buildRealisasiConstraints = (): QueryConstraint[] => {
+    const constraints: QueryConstraint[] = [where("status", "in", ["Disetujui", "Disetujui (Realokasi)"])];
+
+    // Filter cabang WAJIB di server-side. Tanpa `orderBy`, Firestore memotong hasil
+    // secara arbitrer (urutan internal) sehingga data Admin bisa terbuang oleh limit
+    // sebelum sempat difilter di klien. Untuk Admin, cabang hanya difilter bila dipilih.
+    let cabangConstraint: string | null = null;
+    if (isGuruRole(currentUser.role) || currentUser.role === "Caregiver") {
+      constraints.push(where("userId", "==", currentUser.uid || currentUser.id));
+    } else if (currentUser.role === "Kepala Sekolah" && currentUser.cabang) {
+      cabangConstraint = currentUser.cabang;
+    } else if (filterCabang) {
+      // Admin (dan role lain tanpa batas cabang) yang memilih cabang tertentu.
+      cabangConstraint = filterCabang;
+    }
+
+    if (cabangConstraint) {
+      constraints.push(where("cabang", "==", cabangConstraint));
+    }
+    return constraints;
+  };
+
   const fetchData = async () => {
     if (!currentUser) return;
     setLoading(true);
+    setHasMore(false);
+    setNextCursor(null);
     try {
       // Ambil data pengajuan yang sudah disetujui
       const pengajuanCollection = collection(db, "pengajuan");
-      // Ambil data yang statusnya Disetujui atau Disetujui (Realokasi)
-      const constraints: any[] = [where("status", "in", ["Disetujui", "Disetujui (Realokasi)"])];
-
-      // Filter cabang WAJIB di server-side. Tanpa `orderBy`, Firestore memotong hasil
-      // secara arbitrer (urutan internal) sehingga data Admin bisa terbuang oleh limit
-      // sebelum sempat difilter di klien. Untuk Admin, cabang hanya difilter bila dipilih.
-      let cabangConstraint: string | null = null;
-      if (isGuruRole(currentUser.role) || currentUser.role === "Caregiver") {
-         constraints.push(where("userId", "==", currentUser.uid || currentUser.id));
-      } else if (currentUser.role === "Kepala Sekolah" && currentUser.cabang) {
-         cabangConstraint = currentUser.cabang;
-      } else if (filterCabang) {
-         // Admin (dan role lain tanpa batas cabang) yang memilih cabang tertentu.
-         cabangConstraint = filterCabang;
-      }
-
-      if (cabangConstraint) {
-        constraints.push(where("cabang", "==", cabangConstraint));
-      }
 
       // Selalu urutkan di server agar hasil deterministik (terbaru dulu) dan tidak
       // ada dokumen yang "hilang" hanya karena urutan internal Firestore.
+      // Halaman pertama: DEFAULT_PAGE_SIZE data terbaru. Data yang lebih lama
+      // dimuat lewat tombol "Muat lebih banyak" (startAfter).
       const q = query(
         pengajuanCollection,
-        ...constraints,
+        ...buildRealisasiConstraints(),
         orderBy("tanggal", "desc"),
         limit(DEFAULT_PAGE_SIZE)
       );
@@ -201,6 +214,10 @@ export default function RealisasiPage() {
       // Tidak perlu sort klien lagi karena `tanggal` disimpan sebagai string "YYYY-MM-DD".
       
       setDataList(data);
+      setNextCursor(querySnapshot.docs.length === DEFAULT_PAGE_SIZE
+        ? querySnapshot.docs[querySnapshot.docs.length - 1]
+        : null);
+      setHasMore(querySnapshot.docs.length === DEFAULT_PAGE_SIZE);
       // Badge sidebar: jumlah anggaran disetujui yang belum dilaporkan realisasinya.
       setBadgeCounts({
         realisasi: data.filter(item => !item.realisasi).length,
@@ -209,6 +226,39 @@ export default function RealisasiPage() {
       console.error("Error fetching realisasi:", error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  /** Ambil DEFAULT_PAGE_SIZE pengajuan berikutnya (lebih lama) dan gabungkan ke daftar. */
+  const loadMore = async () => {
+    if (!nextCursor || isLoadingMore) return;
+    setIsLoadingMore(true);
+    try {
+      const q = query(
+        collection(db, "pengajuan"),
+        ...buildRealisasiConstraints(),
+        orderBy("tanggal", "desc"),
+        startAfter(nextCursor),
+        limit(DEFAULT_PAGE_SIZE)
+      );
+      const snapshot = await getDocs(q);
+      const more = snapshot.docs.map((docSnap) => ({
+        id: docSnap.id,
+        ...docSnap.data(),
+      })) as Pengajuan[];
+      setDataList(prev => {
+        const existing = new Set(prev.map(item => item.id));
+        return [...prev, ...more.filter(item => !existing.has(item.id))];
+      });
+      setNextCursor(snapshot.docs.length === DEFAULT_PAGE_SIZE
+        ? snapshot.docs[snapshot.docs.length - 1]
+        : null);
+      setHasMore(snapshot.docs.length === DEFAULT_PAGE_SIZE);
+    } catch (error) {
+      console.error("Error loading more realisasi:", error);
+      alert("Gagal memuat data berikutnya. Coba lagi.");
+    } finally {
+      setIsLoadingMore(false);
     }
   };
 
@@ -634,11 +684,26 @@ export default function RealisasiPage() {
         </div>
       </div>
 
+      {/* Muat halaman berikutnya (data lebih lama) */}
+      {hasMore && !loading && (
+        <div className="flex justify-center">
+          <button
+            onClick={loadMore}
+            disabled={isLoadingMore}
+            className="px-4 py-2 rounded-lg border border-[#581c87] text-[#581c87] text-sm font-medium hover:bg-[#581c87]/5 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            {isLoadingMore ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+            {isLoadingMore ? "Memuat data..." : "Muat lebih banyak"}
+          </button>
+        </div>
+      )}
+
       {/* Pagination */}
       {!loading && filteredData.length > 0 && (
         <div className="flex flex-col md:flex-row justify-between items-center gap-4">
           <p className="text-sm text-gray-600">
             Menampilkan {indexOfFirstItem + 1} hingga {Math.min(indexOfLastItem, filteredData.length)} dari {filteredData.length} data
+            {hasMore && " (data lebih lama belum dimuat)"}
           </p>
           
           <div className="flex items-center gap-2">
