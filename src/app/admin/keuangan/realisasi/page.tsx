@@ -2,13 +2,14 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { db, auth } from "@/lib/firebase";
+import { db, auth, storage } from "@/lib/firebase";
+import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
 import { collection, getDocs, query, orderBy, where, doc, updateDoc, addDoc, limit } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import { DEFAULT_PAGE_SIZE, MASTER_MAX } from "@/lib/firestoreQuery";
 import { setBadgeCounts } from "@/lib/badgeCounts";
 import { toArusKasTimestamp } from "@/lib/arusKasTanggal";
-import { FileText, Filter, X, Save, Eye, Wallet, TrendingUp, TrendingDown, ChevronLeft, ChevronRight, FileSpreadsheet } from "lucide-react";
+import { FileText, Filter, X, Save, Eye, Wallet, TrendingUp, TrendingDown, ChevronLeft, ChevronRight, FileSpreadsheet, Trash2, Loader2 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { isGuruRole, isRoleIn } from "@/lib/roles";
 
@@ -23,6 +24,9 @@ interface Pengajuan {
   realisasi?: number;
   selisih?: number;
   buktiRealisasi?: string;
+  // Daftar URL bukti (maks. MAKS_BUKTI). Field lama `buktiRealisasi` tetap diisi URL pertama
+  // agar data lama / pembaca lain tetap kompatibel.
+  buktiRealisasiList?: string[];
   arusKasId?: string;
   nomenklatur?: string;
   tanggalRealisasi?: string;
@@ -54,8 +58,10 @@ export default function RealisasiPage() {
   const [selectedItem, setSelectedItem] = useState<Pengajuan | null>(null);
   const [realisasiInput, setRealisasiInput] = useState<number>(0);
   const [realisasiDate, setRealisasiDate] = useState<string>("");
-  const [buktiInput, setBuktiInput] = useState<string>("");
-  const [viewBukti, setViewBukti] = useState<string | null>(null);
+  const [buktiList, setBuktiList] = useState<string[]>([]);
+  const [uploadingBukti, setUploadingBukti] = useState(false);
+  const [viewBukti, setViewBukti] = useState<string[] | null>(null);
+  const [viewBuktiIndex, setViewBuktiIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
 
   // Realisasi tidak boleh melebihi total anggaran agar selisih (sisa) tidak minus
@@ -63,6 +69,17 @@ export default function RealisasiPage() {
 
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
+
+  // Batas jumlah bukti gambar per realisasi (termasuk saat edit)
+  const MAKS_BUKTI = 5;
+
+  // Ambil daftar bukti dari item: utamakan field array, fallback ke field lama (string)
+  const getBuktiList = (item: Pengajuan): string[] => {
+    if (Array.isArray(item.buktiRealisasiList) && item.buktiRealisasiList.length > 0) {
+      return item.buktiRealisasiList.filter(Boolean);
+    }
+    return item.buktiRealisasi ? [item.buktiRealisasi] : [];
+  };
 
   useEffect(() => {
     const fetchCabang = async () => {
@@ -240,7 +257,7 @@ export default function RealisasiPage() {
     setSelectedItem(item);
     setRealisasiInput(item.realisasi || 0);
     setRealisasiDate(item.tanggalRealisasi || new Date().toISOString().split("T")[0]);
-    setBuktiInput(item.buktiRealisasi || "");
+    setBuktiList(getBuktiList(item));
     setIsModalOpen(true);
   };
 
@@ -287,10 +304,15 @@ export default function RealisasiPage() {
       await updateDoc(doc(db, "pengajuan", selectedItem.id), {
         realisasi: realisasiInput,
         selisih: selisih,
-        buktiRealisasi: buktiInput,
+        buktiRealisasi: buktiList[0] || "", // Kompatibilitas data lama: URL pertama
+        buktiRealisasiList: buktiList, // Semua bukti gambar
         arusKasId: arusKasId, // Simpan referensi ID Arus Kas
         tanggalRealisasi: realisasiDate
       });
+      // Bersihkan file bukti yang dihapus dari Storage setelah data berhasil disimpan
+      const buktiLama = getBuktiList(selectedItem);
+      const dihapus = buktiLama.filter((u) => !buktiList.includes(u));
+      await Promise.all(dihapus.map((u) => deleteBuktiFromStorage(u)));
       alert("Laporan realisasi berhasil disimpan dan tercatat di Arus Kas!");
       setIsModalOpen(false);
       fetchData();
@@ -302,15 +324,72 @@ export default function RealisasiPage() {
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setBuktiInput(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+  // Upload satu atau beberapa gambar sekaligus ke Firebase Storage
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    // Kosongkan input agar file yang sama bisa dipilih ulang setelah dihapus
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    const sisaSlot = MAKS_BUKTI - buktiList.length;
+    if (sisaSlot <= 0) {
+      alert(`Maksimal ${MAKS_BUKTI} gambar bukti. Hapus salah satu gambar terlebih dahulu untuk menambah yang baru.`);
+      return;
     }
+
+    let filesToUpload = files;
+    if (files.length > sisaSlot) {
+      alert(`Maksimal ${MAKS_BUKTI} gambar. Hanya ${sisaSlot} gambar pertama yang akan diupload.`);
+      filesToUpload = files.slice(0, sisaSlot);
+    }
+
+    setUploadingBukti(true);
+    try {
+      const uploaded: string[] = [];
+      for (const file of filesToUpload) {
+        if (!file.type.startsWith("image/")) continue;
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const storageRef = ref(storage, `bukti_realisasi/${selectedItem?.id || "umum"}/${Date.now()}_${safeName}`);
+        await uploadBytes(storageRef, file);
+        uploaded.push(await getDownloadURL(storageRef));
+      }
+      if (uploaded.length > 0) {
+        setBuktiList((prev) => [...prev, ...uploaded]);
+      }
+    } catch (error) {
+      console.error("Error uploading bukti:", error);
+      alert("Gagal mengupload gambar bukti.");
+    } finally {
+      setUploadingBukti(false);
+    }
+  };
+
+  // Hapus gambar dari daftar di modal. File di Storage baru dihapus saat laporan disimpan
+  // (agar batal/tutup modal tidak menghilangkan bukti yang sudah tersimpan).
+  const handleRemoveBukti = (url: string) => {
+    if (!confirm("Hapus gambar bukti ini?")) return;
+    setBuktiList((prev) => prev.filter((u) => u !== url));
+  };
+
+  // Hapus file di Firebase Storage berdasarkan download URL
+  const deleteBuktiFromStorage = async (url: string) => {
+    if (!url.includes("firebasestorage.googleapis.com")) return;
+    try {
+      const decoded = decodeURIComponent(url);
+      const match = decoded.match(/\/o\/([^?]+)/);
+      if (match && match[1]) {
+        await deleteObject(ref(storage, match[1])).catch(() => {});
+      }
+    } catch {
+      // Abaikan: file mungkin sudah terhapus / tidak bisa diakses
+    }
+  };
+
+  const handleOpenViewBukti = (item: Pengajuan) => {
+    const list = getBuktiList(item);
+    if (list.length === 0) return;
+    setViewBukti(list);
+    setViewBuktiIndex(0);
   };
 
   // --- DOWNLOAD EXCEL (mengikuti filter tanggal/cabang/nomenklatur/nama yang aktif) ---
@@ -335,7 +414,7 @@ export default function RealisasiPage() {
         "Tanggal Realisasi": item.tanggalRealisasi || "-",
         "Realisasi (Rp)": item.realisasi || 0,
         "Selisih / Sisa (Rp)": item.selisih !== undefined ? item.selisih : "-",
-        "Bukti Realisasi": item.buktiRealisasi ? "Ada" : "-",
+        "Bukti Realisasi": getBuktiList(item).length > 0 ? `Ada (${getBuktiList(item).length} gambar)` : "-",
         "ID Arus Kas": item.arusKasId || "-",
       }));
 
@@ -527,13 +606,18 @@ export default function RealisasiPage() {
                     >
                       <FileText className="w-4 h-4" />
                     </button>
-                    {item.buktiRealisasi && (
+                    {getBuktiList(item).length > 0 && (
                       <button 
-                        onClick={() => setViewBukti(item.buktiRealisasi || null)}
-                        className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg flex items-center gap-1" 
-                        title="Lihat Bukti"
+                        onClick={() => handleOpenViewBukti(item)}
+                        className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg flex items-center gap-1 relative" 
+                        title={`Lihat Bukti (${getBuktiList(item).length} gambar)`}
                       >
                         <Eye className="w-4 h-4" />
+                        {getBuktiList(item).length > 1 && (
+                          <span className="absolute -top-1 -right-1 bg-blue-600 text-white text-[10px] font-bold rounded-full min-w-[16px] h-4 flex items-center justify-center px-1">
+                            {getBuktiList(item).length}
+                          </span>
+                        )}
                       </button>
                     )}
                   </td>
@@ -657,20 +741,42 @@ export default function RealisasiPage() {
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Bukti Realisasi (Gambar)</label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Bukti Realisasi (Gambar) <span className="text-xs font-normal text-gray-500">({buktiList.length}/{MAKS_BUKTI})</span>
+                </label>
                 <input 
                   type="file" 
                   accept="image/*"
+                  multiple
                   onChange={handleFileChange}
-                  className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-purple-50 file:text-[#581c87] hover:file:bg-purple-100"
+                  disabled={uploadingBukti || buktiList.length >= MAKS_BUKTI}
+                  className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-purple-50 file:text-[#581c87] hover:file:bg-purple-100 disabled:opacity-50 disabled:cursor-not-allowed"
                 />
-                {buktiInput && (
-                  <div className="mt-2">
-                    <img src={buktiInput} alt="Preview" className="h-20 object-contain border rounded" />
+                <p className="text-xs text-gray-400 mt-1">Bisa pilih lebih dari 1 gambar sekaligus (maks. {MAKS_BUKTI}).</p>
+                {uploadingBukti && (
+                  <div className="mt-2 flex items-center gap-2 text-sm text-[#581c87]">
+                    <Loader2 className="w-4 h-4 animate-spin" /> Mengupload gambar...
+                  </div>
+                )}
+                {buktiList.length > 0 && (
+                  <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                    {buktiList.map((url, idx) => (
+                      <div key={`${url}-${idx}`} className="relative group border rounded-lg overflow-hidden bg-gray-50">
+                        <img src={url} alt={`Bukti ${idx + 1}`} className="w-full h-24 object-cover cursor-pointer" onClick={() => { setViewBukti(buktiList); setViewBuktiIndex(idx); }} />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBukti(url)}
+                          className="absolute top-1 right-1 bg-red-500 text-white rounded-full p-1 hover:bg-red-600 shadow"
+                          title="Hapus gambar"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
-              <button disabled={submitting} type="submit" className="w-full bg-[#581c87] text-white py-2 rounded-lg hover:bg-[#45156b] transition font-medium mt-2 flex justify-center items-center gap-2">
+              <button disabled={submitting || uploadingBukti} type="submit" className="w-full bg-[#581c87] text-white py-2 rounded-lg hover:bg-[#45156b] transition font-medium mt-2 flex justify-center items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
                 <Save className="w-4 h-4" /> {submitting ? "Menyimpan..." : (selectedItem.arusKasId ? "Perbarui Realisasi" : "Kirim Realisasi")}
               </button>
             </form>
@@ -679,18 +785,54 @@ export default function RealisasiPage() {
       )}
 
       {/* Modal Lihat Bukti */}
-      {viewBukti && (
+      {viewBukti && viewBukti.length > 0 && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => setViewBukti(null)}>
           <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full overflow-hidden" onClick={(e) => e.stopPropagation()}>
             <div className="p-4 border-b flex justify-between items-center bg-gray-50">
-              <h3 className="font-bold text-gray-800">Bukti Realisasi</h3>
+              <h3 className="font-bold text-gray-800">
+                Bukti Realisasi {viewBukti.length > 1 && <span className="text-sm font-normal text-gray-500">({viewBuktiIndex + 1} / {viewBukti.length})</span>}
+              </h3>
               <button onClick={() => setViewBukti(null)} className="text-gray-400 hover:text-gray-600">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-4 flex justify-center bg-gray-100">
-              <img src={viewBukti} alt="Bukti" className="max-h-[70vh] object-contain rounded-lg shadow-sm" />
+            <div className="relative p-4 flex justify-center items-center bg-gray-100">
+              {viewBukti.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setViewBuktiIndex((i) => (i - 1 + viewBukti.length) % viewBukti.length)}
+                  className="absolute left-3 bg-white/90 hover:bg-white rounded-full p-2 shadow text-gray-700 z-10"
+                  title="Sebelumnya"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+              )}
+              <img src={viewBukti[viewBuktiIndex]} alt={`Bukti ${viewBuktiIndex + 1}`} className="max-h-[70vh] object-contain rounded-lg shadow-sm" />
+              {viewBukti.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setViewBuktiIndex((i) => (i + 1) % viewBukti.length)}
+                  className="absolute right-3 bg-white/90 hover:bg-white rounded-full p-2 shadow text-gray-700 z-10"
+                  title="Berikutnya"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
             </div>
+            {viewBukti.length > 1 && (
+              <div className="p-3 border-t bg-white flex gap-2 overflow-x-auto">
+                {viewBukti.map((url, idx) => (
+                  <button
+                    key={`${url}-${idx}`}
+                    type="button"
+                    onClick={() => setViewBuktiIndex(idx)}
+                    className={`shrink-0 w-16 h-16 rounded-md overflow-hidden border-2 transition ${idx === viewBuktiIndex ? "border-[#581c87]" : "border-transparent opacity-70 hover:opacity-100"}`}
+                  >
+                    <img src={url} alt={`Thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
