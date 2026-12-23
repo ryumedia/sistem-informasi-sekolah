@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged, signOut, User as FirebaseUser } from "firebase/auth";
-import { collection, query, where, getDocs } from "firebase/firestore";
+import { collection, query, where, getDocs, doc, getDoc, limit } from "firebase/firestore";
 import { BookOpen, Calendar, Bell, User, LogOut, Shield, Home, KeyRound, Activity, FileText, FilePlus, CreditCard, Ticket, QrCode, X, Timer } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react"; // Ganti impor ke QRCodeSVG
 
@@ -38,6 +38,7 @@ export default function UserHome() {
   const [unpaidTagihan, setUnpaidTagihan] = useState<any[]>([]);
   const [selectedPengumuman, setSelectedPengumuman] = useState<any>(null);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [showJadwalReminder, setShowJadwalReminder] = useState(false);
 
   const fetchUserData = useCallback(async (currentUser: FirebaseUser) => {
     const collectionsToQuery = ["guru", "siswa", "caregivers"];
@@ -129,6 +130,53 @@ export default function UserHome() {
     };
     fetchUnpaidTagihan();
   }, [userData?.id, userData?.role]);
+
+  // Pop-up pengingat jadwal yang tercatat tapi belum dihadiri (checkInTime kosong)
+  // dan belum lewat dari waktu kegiatan. Hanya muncul saat halaman dibuka.
+  useEffect(() => {
+    let cancelled = false;
+    const checkJadwalBelumHadir = async () => {
+      const userId = userData?.id;
+      const cabang = userData?.cabang;
+      if (!userId || !cabang) {
+        setShowJadwalReminder(false);
+        return;
+      }
+      try {
+        const snap = await getDocs(query(collection(db, "jadwal"), limit(500)));
+        const jadwalIds = snap.docs.map(d => d.id);
+        if (jadwalIds.length === 0) {
+          if (!cancelled) setShowJadwalReminder(false);
+          return;
+        }
+        const pesertaSnaps = await Promise.all(
+          jadwalIds.map(id => getDoc(doc(db, "jadwal", id, "peserta", userId)))
+        );
+        const now = new Date();
+        let adaBelumHadir = false;
+        pesertaSnaps.forEach((pSnap) => {
+          if (adaBelumHadir || !pSnap.exists()) return;
+          const data = pSnap.data();
+          if (data.checkInTime) return; // sudah dihadiri
+          if (data.cabang !== cabang) return; // di luar cabang user
+          if (data.tanggalJadwal) {
+            const [y, m, d] = String(data.tanggalJadwal).split("-").map(Number);
+            if (y && m && d) {
+              const [hh, mm] = String(data.waktuSelesai || "23:59").split(":").map(Number);
+              const selesai = new Date(y, m - 1, d, Number.isFinite(hh) ? hh : 23, Number.isFinite(mm) ? mm : 59, 59);
+              if (selesai.getTime() < now.getTime()) return; // sudah lewat
+            }
+          }
+          adaBelumHadir = true;
+        });
+        if (!cancelled) setShowJadwalReminder(adaBelumHadir);
+      } catch (err) {
+        console.error("Error checking jadwal belum hadir:", err);
+      }
+    };
+    checkJadwalBelumHadir();
+    return () => { cancelled = true; };
+  }, [userData?.id, userData?.cabang]);
 
   const handleLogout = async () => {
     await signOut(auth);
@@ -413,6 +461,34 @@ export default function UserHome() {
 
         {isEditProfileModalOpen && (
           <EditProfileModal user={user} userData={userData} onClose={() => setEditProfileModalOpen(false)} onProfileUpdate={handleProfileUpdate} />
+        )}
+
+        {showJadwalReminder && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-xl shadow-xl w-full max-w-sm overflow-hidden">
+              <div className="p-5 text-center space-y-2">
+                <div className="mx-auto w-12 h-12 rounded-full bg-amber-100 flex items-center justify-center text-amber-600">
+                  <Bell className="w-6 h-6" />
+                </div>
+                <p className="font-semibold text-gray-800">Informasi</p>
+                <p className="text-sm text-gray-600">Masih ada jadwal tercatat yang belum dihadiri.</p>
+              </div>
+              <div className="px-5 pb-5 flex gap-2">
+                <button
+                  onClick={() => { setShowJadwalReminder(false); setActiveTab("jadwal"); }}
+                  className="flex-1 bg-[#581c87] text-white py-2 rounded-lg text-sm font-medium hover:bg-[#45156b] transition"
+                >
+                  Lihat
+                </button>
+                <button
+                  onClick={() => setShowJadwalReminder(false)}
+                  className="flex-1 bg-gray-100 text-gray-700 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {selectedPengumuman && (

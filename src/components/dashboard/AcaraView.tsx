@@ -449,19 +449,19 @@ export default function AcaraView({ userData, onBack }: { userData: AcaraUserDat
                         {canViewPeserta && (
                           <button onClick={() => handleOpenScanner(item)} className="inline-flex items-center gap-2 bg-white text-[#581c87] border border-[#581c87] px-3 py-1.5 rounded-lg hover:bg-purple-50 transition text-xs font-medium" title="Scan QR Code">
                             <QrCode className="w-3 h-3" />
-                            Scan QR
+                            Scan
                           </button>
                         )}
                         {item.linkDokumentasi && (
-                          <a href={item.linkDokumentasi} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 bg-purple-600 text-white px-3 py-1.5 rounded-lg hover:bg-purple-700 transition text-xs font-medium">
+                          <a href={item.linkDokumentasi} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 bg-orange-600 text-white px-3 py-1.5 rounded-lg hover:bg-orange-700 transition text-xs font-medium">
                             <Camera className="w-3 h-3" />
-                            Dokumentasi
+                            Foto
                           </a>
                         )}
                         {item.linkGMap && (
-                          <a href={item.linkGMap} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 bg-blue-600 text-white px-3 py-1.5 rounded-lg hover:bg-blue-700 transition text-xs font-medium">
+                          <a href={item.linkGMap} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 transition text-xs font-medium">
                             <Map className="w-3 h-3" />
-                            Peta
+                            Map
                           </a>
                         )}
                       </div>

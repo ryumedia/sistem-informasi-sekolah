@@ -250,6 +250,7 @@ export default function AdminLayout({
         { name: "Pembayaran", href: "/admin/notifikasi/pembayaran", roles: ["Admin", "Yayasan"] },
         { name: "Tagihan", href: "/admin/notifikasi/tagihan", roles: ["Admin", "Yayasan"] },
         { name: "Trial Class", href: "/admin/notifikasi/trial-class", roles: ["Admin", "Yayasan"] },
+        { name: "Jadwal", href: "/admin/notifikasi/jadwal", roles: ["Admin", "Yayasan"] },
       ]
     },
   ];
