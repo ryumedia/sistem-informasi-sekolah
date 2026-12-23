@@ -1,12 +1,73 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { db } from "@/lib/firebase";
-import { collection, query, where, getDocs, Timestamp, orderBy, doc, getDoc, updateDoc, deleteField } from "firebase/firestore";
-import { ArrowLeft, Calendar, Clock, MapPin, Map, CheckCircle, Camera, Users } from "lucide-react";
+import { collection, query, where, getDocs, Timestamp, orderBy, doc, getDoc, updateDoc, deleteField, serverTimestamp, setDoc } from "firebase/firestore";
+import { ArrowLeft, Calendar, Clock, MapPin, Map, CheckCircle, Camera, Users, QrCode, X } from "lucide-react";
 import { format } from 'date-fns';
 import { id } from 'date-fns/locale';
+import { Scanner } from '@yudiel/react-qr-scanner';
 import { normalizeRole } from '@/lib/roles';
+
+// --- SOUND FEEDBACK (Web Audio API, tanpa file audio) ---
+let audioCtx: AudioContext | null = null;
+
+const getAudioContext = (): AudioContext | null => {
+  if (typeof window === 'undefined') return null;
+  if (!audioCtx) {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return null;
+    audioCtx = new Ctx();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+};
+
+// Panggil saat ada interaksi user (klik) agar browser mengizinkan audio
+const unlockAudio = () => {
+  getAudioContext();
+};
+
+const playTone = (ctx: AudioContext, freq: number, start: number, duration: number, type: OscillatorType, volume = 0.3) => {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, ctx.currentTime + start);
+  gain.gain.setValueAtTime(0.0001, ctx.currentTime + start);
+  gain.gain.exponentialRampToValueAtTime(volume, ctx.currentTime + start + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + start + duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(ctx.currentTime + start);
+  osc.stop(ctx.currentTime + start + duration + 0.05);
+};
+
+/**
+ * Memainkan suara feedback scan.
+ * - success: "ting-tong" (dua nada naik)
+ * - error: "tut-tut" (nada rendah dua kali)
+ * Mengembalikan Promise yang selesai setelah suara selesai diputar,
+ * supaya alert() tidak memotong suara.
+ */
+const playScanSound = (kind: 'success' | 'error'): Promise<void> => {
+  const ctx = getAudioContext();
+  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    navigator.vibrate(kind === 'success' ? 150 : [100, 80, 100]);
+  }
+  if (!ctx) return Promise.resolve();
+
+  let totalMs: number;
+  if (kind === 'success') {
+    playTone(ctx, 880, 0, 0.25, 'sine', 0.35);      // ting
+    playTone(ctx, 1318.5, 0.18, 0.4, 'sine', 0.35); // tong
+    totalMs = 600;
+  } else {
+    playTone(ctx, 220, 0, 0.18, 'square', 0.2);    // tut
+    playTone(ctx, 220, 0.25, 0.25, 'square', 0.2); // tut
+    totalMs = 550;
+  }
+  return new Promise(resolve => setTimeout(resolve, totalMs));
+};
 
 interface Acara {
   id: string;
@@ -47,7 +108,11 @@ export default function AcaraView({ userData, onBack }: { userData: AcaraUserDat
   const [pesertaError, setPesertaError] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
 
-  // Tombol "Lihat Peserta" hanya untuk role selain Siswa
+  // Scanner QR presensi (acara yang sedang di-scan; null = scanner tertutup)
+  const [scanningAcara, setScanningAcara] = useState<Acara | null>(null);
+  const scanningRef = useRef(false);
+
+  // Tombol "Lihat Peserta" & "Scan QR" hanya untuk role selain Siswa
   const canViewPeserta = normalizeRole(userData?.role) !== 'Siswa';
 
   useEffect(() => {
@@ -136,6 +201,90 @@ export default function AcaraView({ userData, onBack }: { userData: AcaraUserDat
     setPesertaList([]);
     setFilterKelas('');
     setPesertaError('');
+  };
+
+  // === Scan QR Code (salinan perilaku Aksi Scan di halaman admin/informasi/acara) ===
+  const handleOpenScanner = (acara: Acara) => {
+    unlockAudio();
+    scanningRef.current = false;
+    setScanningAcara(acara);
+  };
+
+  const handleCloseScanner = () => {
+    scanningRef.current = false;
+    setScanningAcara(null);
+  };
+
+  const handleScanResult = async (decodedCodes: { rawValue?: string }[]) => {
+    // Ambil hasil pertama dari array yang terdeteksi
+    const firstResult = decodedCodes?.[0];
+    if (!firstResult || !scanningAcara || scanningRef.current) return;
+    const userId = firstResult.rawValue;
+    if (!userId) return;
+    scanningRef.current = true; // cegah hasil scan diproses berulang kali
+    const acara = scanningAcara;
+    console.log(`Scanned User ID: ${userId}`);
+    handleCloseScanner(); // Langsung tutup scanner setelah dapat hasil
+
+    try {
+      // 1. Cek apakah user sudah terdaftar sebagai peserta di acara ini
+      const pesertaRef = doc(db, 'acara', acara.id, 'peserta', userId);
+      const pesertaSnap = await getDoc(pesertaRef);
+
+      if (pesertaSnap.exists()) {
+        const existing = pesertaSnap.data();
+        // Sudah terdaftar tapi belum check-in (checkInTime null) -> isi waktunya
+        if (existing.checkInTime) {
+          await playScanSound('error');
+          alert(`Peserta sudah melakukan check-in sebelumnya pada pukul ${format(existing.checkInTime.toDate(), 'HH:mm:ss')}.`);
+          return;
+        }
+
+        await updateDoc(pesertaRef, { checkInTime: serverTimestamp() });
+        await playScanSound('success');
+        alert(`Check-in berhasil!\n\nNama: ${existing.nama}\nRole: ${existing.role}\nCabang: ${existing.cabang || 'Tidak ada'}`);
+        return;
+      }
+
+      // 2. Jika belum, cari data user di koleksi 'guru' atau 'siswa'
+      let userDoc;
+      const guruRef = doc(db, 'guru', userId);
+      const siswaRef = doc(db, 'siswa', userId);
+
+      const guruSnap = await getDoc(guruRef);
+      if (guruSnap.exists()) {
+        userDoc = guruSnap.data();
+      } else {
+        const siswaSnap = await getDoc(siswaRef);
+        if (siswaSnap.exists()) {
+          userDoc = siswaSnap.data();
+        }
+      }
+
+      if (!userDoc) {
+        throw new Error(`User dengan ID ${userId} tidak ditemukan.`);
+      }
+
+      // 3. Simpan data user sebagai peserta
+      const dataPeserta = {
+        nama: userDoc.nama,
+        email: userDoc.email,
+        role: userDoc.role,
+        cabang: userDoc.cabang || 'Tidak ada',
+        kelas: userDoc.kelas || '-',
+        checkInTime: serverTimestamp(),
+      };
+
+      await setDoc(pesertaRef, dataPeserta);
+
+      await playScanSound('success');
+      alert(`Check-in berhasil!\n\nNama: ${userDoc.nama}\nRole: ${userDoc.role}\nCabang: ${userDoc.cabang || 'Tidak ada'}`);
+
+    } catch (err) {
+      console.error("Error processing scan:", err);
+      await playScanSound('error');
+      alert("Gagal melakukan check-in. " + (err as Error).message);
+    }
   };
 
   // Centang = isi checkInTime, hapus centang = kosongkan checkInTime
@@ -294,19 +443,25 @@ export default function AcaraView({ userData, onBack }: { userData: AcaraUserDat
                         {canViewPeserta && (
                           <button onClick={() => openPeserta(item)} className="inline-flex items-center gap-2 bg-[#581c87] text-white px-3 py-1.5 rounded-lg hover:bg-[#45156b] transition text-xs font-medium">
                             <Users className="w-3 h-3" />
-                            Lihat Peserta
+                            Peserta
+                          </button>
+                        )}
+                        {canViewPeserta && (
+                          <button onClick={() => handleOpenScanner(item)} className="inline-flex items-center gap-2 bg-white text-[#581c87] border border-[#581c87] px-3 py-1.5 rounded-lg hover:bg-purple-50 transition text-xs font-medium" title="Scan QR Code">
+                            <QrCode className="w-3 h-3" />
+                            Scan QR
                           </button>
                         )}
                         {item.linkDokumentasi && (
                           <a href={item.linkDokumentasi} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 bg-purple-600 text-white px-3 py-1.5 rounded-lg hover:bg-purple-700 transition text-xs font-medium">
                             <Camera className="w-3 h-3" />
-                            Lihat Dokumentasi
+                            Dokumentasi
                           </a>
                         )}
                         {item.linkGMap && (
                           <a href={item.linkGMap} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 bg-blue-600 text-white px-3 py-1.5 rounded-lg hover:bg-blue-700 transition text-xs font-medium">
                             <Map className="w-3 h-3" />
-                            Lihat Peta
+                            Peta
                           </a>
                         )}
                       </div>
@@ -316,6 +471,57 @@ export default function AcaraView({ userData, onBack }: { userData: AcaraUserDat
              </div>
           )}
        </div>
+
+       {scanningAcara && (
+         <ScannerModal
+           acaraNama={scanningAcara.nama || ''}
+           onClose={handleCloseScanner}
+           onScan={handleScanResult}
+         />
+       )}
+    </div>
+  );
+}
+
+// --- SCANNER MODAL COMPONENT ---
+interface ScannerModalProps {
+  acaraNama: string;
+  onClose: () => void;
+  onScan: (result: { rawValue?: string }[]) => void;
+}
+
+function ScannerModal({ acaraNama, onClose, onScan }: ScannerModalProps) {
+  return (
+    <div className="fixed inset-0 bg-black/80 z-50 flex justify-center items-center p-4">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md flex flex-col overflow-hidden">
+        <div className="flex justify-between items-center p-5 border-b">
+          <div>
+            <h2 className="text-xl font-bold text-gray-800">Scan QR Presensi</h2>
+            <p className="text-sm text-gray-500">Acara: {acaraNama}</p>
+          </div>
+          <button onClick={onClose} className="p-2 rounded-full hover:bg-gray-100">
+            <X className="w-5 h-5 text-gray-600" />
+          </button>
+        </div>
+        {/* Menggunakan div dengan aspect-ratio untuk stabilitas render kamera */}
+        <div className="w-full bg-gray-900 aspect-square overflow-hidden relative">
+          <Scanner
+            onScan={onScan}
+            sound={false}
+            onError={(error: unknown) => console.log((error as Error)?.message)}
+            constraints={{
+              facingMode: 'environment'
+            }}
+            styles={{
+              video: {
+                objectFit: 'cover',
+                width: '100%',
+                height: '100%',
+              },
+            }} />
+        </div>
+        <p className="text-center text-sm text-gray-500 p-4 bg-gray-50">Arahkan kamera ke QR Code milik peserta.</p>
+      </div>
     </div>
   );
 }
