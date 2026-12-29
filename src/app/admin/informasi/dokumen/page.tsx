@@ -156,6 +156,17 @@ export default function DokumenPage() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
 
+  // Paginasi tabel: 10 baris per halaman
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 10;
+
+  // Pencarian berdasarkan nama penerima (siswa/guru)
+  const [targetSearchTerm, setTargetSearchTerm] = useState("");
+
+  // Batas ambil data: bertambah saat "Muat Lebih Banyak" diklik
+  const [fetchLimit, setFetchLimit] = useState(DEFAULT_PAGE_SIZE);
+  const [hasMore, setHasMore] = useState(false);
+
   // State untuk Modal Tambah/Edit
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -178,13 +189,13 @@ export default function DokumenPage() {
   const [selectedDocName, setSelectedDocName] = useState<string>("");
 
   // Fetch Data Dokumen
-  const fetchDokumen = async () => {
+  const fetchDokumen = async (limitValue: number = fetchLimit) => {
     setLoading(true);
     try {
       const q = query(
         collection(db, "dokumen_sekolah"),
         orderBy("createdAt", "desc"),
-        limit(DEFAULT_PAGE_SIZE)
+        limit(limitValue)
       );
       const snapshot = await getDocs(q);
       const data = snapshot.docs.map((doc) => ({
@@ -192,6 +203,8 @@ export default function DokumenPage() {
         ...doc.data(),
       })) as Dokumen[];
       setDokumenList(data);
+      // Jika jumlah hasil == batas yang diminta, mungkin masih ada data lagi
+      setHasMore(data.length >= limitValue);
     } catch (error) {
       console.error("Error fetching documents:", error);
     } finally {
@@ -200,8 +213,15 @@ export default function DokumenPage() {
   };
 
   useEffect(() => {
-    fetchDokumen();
-  }, []);
+    fetchDokumen(fetchLimit);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchLimit]);
+
+  // Klik "Muat Lebih Banyak": tambah batas ambil 500 dokumen lagi
+  const handleLoadMore = () => {
+    setFetchLimit((prev) => prev + DEFAULT_PAGE_SIZE);
+    setCurrentPage(1);
+  };
 
   // Ambil ID dokumen guru milik user login (layout tidak selalu menyertakan id)
   const [authUserId, setAuthUserId] = useState<string>("");
@@ -639,11 +659,42 @@ export default function DokumenPage() {
     return `Umum • Siswa • ${cabangLabel} • ${kelasLabel} • ${item.siswaNama || "Semua Siswa"}`;
   };
 
-  const filteredDokumen = dokumenList.filter(
-    (doc) =>
-      doc.nama.toLowerCase().includes(searchTerm.toLowerCase()) &&
-      bolehLihatDokumen(doc, viewer)
-  );
+  const filteredDokumen = dokumenList.filter((doc) => {
+    const namaMatch = doc.nama.toLowerCase().includes(searchTerm.toLowerCase());
+    const q = targetSearchTerm.trim().toLowerCase();
+    const targetMatch =
+      !q ||
+      (doc.siswaNama || "").toLowerCase().includes(q) ||
+      (doc.guruNama || "").toLowerCase().includes(q);
+    return namaMatch && targetMatch && bolehLihatDokumen(doc, viewer);
+  });
+
+  // Reset ke halaman pertama setiap kali pencarian berubah
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, targetSearchTerm]);
+
+  // Paginasi: hanya 10 baris per halaman
+  const totalPages = Math.max(1, Math.ceil(filteredDokumen.length / PAGE_SIZE));
+  // Jaga agar currentPage tidak melebihi totalPages (mis. setelah filter/hapus)
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const startIndex = (safeCurrentPage - 1) * PAGE_SIZE;
+  const pagedDokumen = filteredDokumen.slice(startIndex, startIndex + PAGE_SIZE);
+
+  // Navigasi halaman: tampilkan ringkasan kecil nomor halaman di sekitar halaman aktif
+  const pageNumbers = useMemo(() => {
+    const pages: number[] = [];
+    for (let i = 1; i <= totalPages; i++) {
+      if (
+        i === 1 ||
+        i === totalPages ||
+        Math.abs(i - safeCurrentPage) <= 2
+      ) {
+        pages.push(i);
+      }
+    }
+    return pages;
+  }, [totalPages, safeCurrentPage]);
 
   return (
     <div className="space-y-6">
@@ -663,15 +714,27 @@ export default function DokumenPage() {
       </div>
 
       {/* Search Bar */}
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-        <input
-          type="text"
-          placeholder="Cari dokumen..."
-          className="w-full pl-10 pr-4 py-2 border rounded-lg focus:ring-2 focus:ring-[#581c87] outline-none text-sm"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-        />
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+          <input
+            type="text"
+            placeholder="Cari nama dokumen..."
+            className="w-full pl-10 pr-4 py-2 border rounded-lg focus:ring-2 focus:ring-[#581c87] outline-none text-sm"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+        </div>
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+          <input
+            type="text"
+            placeholder="Cari berdasarkan nama penerima (siswa/guru)..."
+            className="w-full pl-10 pr-4 py-2 border rounded-lg focus:ring-2 focus:ring-[#581c87] outline-none text-sm"
+            value={targetSearchTerm}
+            onChange={(e) => setTargetSearchTerm(e.target.value)}
+          />
+        </div>
       </div>
 
       {/* Tabel Dokumen */}
@@ -697,13 +760,13 @@ export default function DokumenPage() {
               ) : filteredDokumen.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="p-8 text-center text-gray-500 italic">
-                    {searchTerm ? "Tidak ada dokumen yang ditemukan." : "Belum ada dokumen yang diupload."}
+                    {searchTerm || targetSearchTerm ? "Tidak ada dokumen yang ditemukan." : "Belum ada dokumen yang diupload."}
                   </td>
                 </tr>
               ) : (
-                filteredDokumen.map((doc, index) => (
+                pagedDokumen.map((doc, index) => (
                   <tr key={doc.id} className="hover:bg-gray-50 transition">
-                    <td className="p-4 text-center align-top">{index + 1}</td>
+                    <td className="p-4 text-center align-top">{startIndex + index + 1}</td>
                     <td className="p-4 align-top">
                       <div className="flex items-center gap-3">
                         <div className="bg-red-50 p-2 rounded-lg text-red-600 shrink-0">
@@ -750,6 +813,65 @@ export default function DokumenPage() {
           </table>
         </div>
       </div>
+
+      {/* Info & Navigasi Paginasi */}
+      {!loading && filteredDokumen.length > 0 && (
+        <div className="flex flex-col sm:flex-row justify-between items-center gap-3 bg-white rounded-xl shadow-sm border border-gray-100 px-4 py-3">
+          <p className="text-sm text-gray-600">
+            Menampilkan <span className="font-semibold">{startIndex + 1}</span>–
+            <span className="font-semibold">{Math.min(startIndex + PAGE_SIZE, filteredDokumen.length)}</span> dari{" "}
+            <span className="font-semibold">{filteredDokumen.length}</span> dokumen
+          </p>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              disabled={safeCurrentPage <= 1}
+              className="px-3 py-1.5 text-sm rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Sebelumnya
+            </button>
+            {pageNumbers.map((n, idx) => {
+              const prev = pageNumbers[idx - 1];
+              return (
+                <span key={n} className="flex items-center">
+                  {prev !== undefined && n - prev > 1 && (
+                    <span className="px-1 text-gray-400 text-sm">…</span>
+                  )}
+                  <button
+                    onClick={() => setCurrentPage(n)}
+                    className={`min-w-9 px-3 py-1.5 text-sm rounded-lg border transition ${
+                      n === safeCurrentPage
+                        ? "bg-[#581c87] text-white border-[#581c87]"
+                        : "border-gray-200 hover:bg-gray-50"
+                    }`}
+                  >
+                    {n}
+                  </button>
+                </span>
+              );
+            })}
+            <button
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              disabled={safeCurrentPage >= totalPages}
+              className="px-3 py-1.5 text-sm rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Berikutnya
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Tombol Muat Lebih Banyak: untuk dokumen yang melebihi batas ambil awal */}
+      {!loading && hasMore && (
+        <div className="flex justify-center">
+          <button
+            onClick={handleLoadMore}
+            className="px-4 py-2 text-sm font-medium bg-white border border-gray-200 rounded-lg hover:bg-gray-50 transition"
+          >
+            Muat Lebih Banyak Dokumen
+          </button>
+        </div>
+      )}
 
       {/* Modal Tambah/Edit */}
       {isModalOpen && (
