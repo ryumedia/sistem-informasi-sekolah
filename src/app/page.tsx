@@ -8,7 +8,7 @@ import Image from "next/image";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged, signOut, User as FirebaseUser } from "firebase/auth";
 import { collection, query, where, getDocs, doc, getDoc, limit } from "firebase/firestore";
-import { BookOpen, Calendar, Bell, User, LogOut, Shield, Home, KeyRound, Activity, FileText, FilePlus, CreditCard, Ticket, QrCode, X, Timer } from "lucide-react";
+import { BookOpen, Calendar, Bell, User, LogOut, Shield, Home, KeyRound, Activity, FileText, FilePlus, CreditCard, Ticket, QrCode, X, Timer, ClipboardList } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react"; // Ganti impor ke QRCodeSVG
 
 import ChangePasswordModal from "../components/dashboard/changePasswordModal";
@@ -399,6 +399,17 @@ export default function UserHome() {
                   <div className="flex-1">
                     <h3 className="font-medium text-gray-800">Dokumen Sekolah</h3>
                     <p className="text-xs text-gray-500">Lihat arsip dan panduan</p>
+                  </div>
+                </button>
+
+                {/* Menu Survey: dapat diakses semua role (survey untuk semua/user/guru/siswa/KS) */}
+                <button onClick={() => router.push('/survey')} className="w-full flex items-center gap-3 p-4 hover:bg-gray-50 border-b border-gray-100 transition text-left">
+                  <div className="bg-teal-100 p-2 rounded-lg text-teal-600">
+                    <ClipboardList className="w-5 h-5" />
+                  </div>
+                  <div className="flex-1">
+                    <h3 className="font-medium text-gray-800">Survey</h3>
+                    <p className="text-xs text-gray-500">Isi survey yang tersedia untuk Anda</p>
                   </div>
                 </button>
 
