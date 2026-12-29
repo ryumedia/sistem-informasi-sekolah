@@ -13,8 +13,6 @@ import {
   limit,
 } from "firebase/firestore";
 import { Loader2, Eye, Trash2, Filter, Download, Search, X } from 'lucide-react';
-import { format } from 'date-fns';
-import { id } from 'date-fns/locale';
 import Link from 'next/link';
 import * as XLSX from 'xlsx';
 import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
@@ -31,6 +29,7 @@ function WhatsAppIcon({ className = "w-4 h-4" }: { className?: string }) {
 interface Pelamar {
   id: string;
   nama: string;
+  programId: string;
   programNama: string;
   pilihanCabang: string;
   status: 'Baru' | 'Ditinjau' | 'Diterima' | 'Ditolak';
@@ -40,12 +39,20 @@ interface Pelamar {
   }
 }
 
+interface Pertanyaan {
+  id: string;
+  pertanyaan: string;
+  urutan: number;
+}
+
 export default function PelamarPage() {
   // --- STATE MANAGEMENT ---
   const [pelamarList, setPelamarList] = useState<Pelamar[]>([]);
   const [loading, setLoading] = useState(true);
   const [programList, setProgramList] = useState<any[]>([]);
   const [cabangList, setCabangList] = useState<any[]>([]);
+  // Peta pertanyaan per program: programId -> daftar pertanyaan (untuk resolusai jawaban dinamis)
+  const [pertanyaanMap, setPertanyaanMap] = useState<Record<string, Pertanyaan[]>>({});
   const [filterProgram, setFilterProgram] = useState('');
   const [filterCabang, setFilterCabang] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
@@ -62,11 +69,10 @@ export default function PelamarPage() {
         const snapshot = await getDocs(q);
         const list = snapshot.docs.map(doc => {
           const data = doc.data();
-          const jawaban = data.jawaban || {};
           return {
             ...data,
             id: doc.id,
-            pilihanCabang: jawaban['zqHSfMv8cHCRo3zksoVn'] || '', // Mengambil data cabang dari field jawaban
+            pilihanCabang: data.pilihanCabang || '',
           } as Pelamar;
         });
         setPelamarList(list);
@@ -85,7 +91,7 @@ export default function PelamarPage() {
     const fetchFiltersData = async () => {
       try {
         // Fetch Programs
-        const programQuery = query(collection(db, "program_rekrutmen"), orderBy("nama", "asc"), limit(MASTER_MAX));
+        const programQuery = query(collection(db, "rekrutmen_program"), orderBy("nama", "asc"), limit(MASTER_MAX));
         const programSnapshot = await getDocs(programQuery);
         const programs = programSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         setProgramList(programs);
@@ -95,6 +101,22 @@ export default function PelamarPage() {
         const cabangSnapshot = await getDocs(cabangQuery);
         const cabangs = cabangSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         setCabangList(cabangs);
+
+        // Fetch pertanyaan untuk setiap program agar jawaban bisa dibaca secara dinamis
+        const map: Record<string, Pertanyaan[]> = {};
+        await Promise.all(
+          programs.map(async (prog) => {
+            try {
+              const pq = query(collection(db, `rekrutmen_program/${prog.id}/pertanyaan`), orderBy("urutan", "asc"));
+              const ps = await getDocs(pq);
+              map[prog.id] = ps.docs.map(d => ({ id: d.id, ...d.data() } as Pertanyaan));
+            } catch (e) {
+              console.warn("Gagal memuat pertanyaan program", prog.id, e);
+              map[prog.id] = [];
+            }
+          })
+        );
+        setPertanyaanMap(map);
       } catch (error) {
         console.error("Error fetching filter data: ", error);
       }
@@ -102,15 +124,47 @@ export default function PelamarPage() {
     fetchFiltersData();
   }, []);
 
+  // --- HELPER: baca jawaban secara dinamis berdasarkan kata kunci label pertanyaan ---
+  // Karena setiap pertanyaan punya ID dokumen unik (auto-generated), tidak bisa pakai ID hardcoded.
+  // Fungsi ini mencocokkan label pertanyaan (mis. "Jenis Kelamin") ke jawaban peserta.
+  // Fungsi pencocokan keyword -> jawaban (murni, tanpa akses state selain pertanyaanMap)
+  const findJawaban = (item: Pelamar, keywords: string[], map: Record<string, Pertanyaan[]>): string => {
+    const jawaban = item.jawaban || {};
+    const questions = item.programId ? map[item.programId] : undefined;
+    if (questions && questions.length > 0) {
+      for (const kw of keywords) {
+        const match = questions.find(q => (q.pertanyaan || '').toLowerCase().includes(kw));
+        if (match) {
+          const val = jawaban[match.id];
+          if (val !== undefined && val !== null && val !== '') return String(val);
+        }
+      }
+    }
+    return '';
+  };
+
+  const getJawaban = (item: Pelamar, keywords: string[]): string =>
+    findJawaban(item, keywords, pertanyaanMap);
+
+  // Cabang pelamar bisa disimpan di field atau di jawaban (cari pertanyaan yang memuat "cabang")
+  const getCabang = (item: Pelamar): string => {
+    if (item.pilihanCabang) return item.pilihanCabang;
+    return getJawaban(item, ['cabang', 'lokasi', 'penempatan']);
+  };
+
+  const jenisKelaminOf = (item: Pelamar) => getJawaban(item, ['jenis kelamin', 'gender', 'kelamin']);
+  const alamatOf = (item: Pelamar) => getJawaban(item, ['alamat']);
+  const waOf = (item: Pelamar) => getJawaban(item, ['nomor wa', 'whatsapp', 'wa', 'telepon', 'phone', 'hp', 'no hp', 'kontak']);
+
   const filteredPelamar = useMemo(() => {
     const keyword = searchTerm.trim().toLowerCase();
     return pelamarList.filter(p =>
       (filterProgram ? p.programNama === filterProgram : true) &&
-      (filterCabang ? p.pilihanCabang === filterCabang : true) &&
+      (filterCabang ? (p.pilihanCabang || findJawaban(p, ['cabang', 'lokasi', 'penempatan'], pertanyaanMap)) === filterCabang : true) &&
       (filterStatus ? p.status === filterStatus : true) &&
       (keyword ? (p.nama || '').toLowerCase().includes(keyword) : true)
     );
-  }, [pelamarList, filterProgram, filterCabang, filterStatus, searchTerm]);
+  }, [pelamarList, filterProgram, filterCabang, filterStatus, searchTerm, pertanyaanMap]);
 
   // Hanya ID yang masih tampil di tabel yang dianggap terpilih
   const visibleSelectedIds = useMemo(
@@ -187,10 +241,10 @@ export default function PelamarPage() {
       return {
         "Nama Program": p.programNama,
         "Nama": p.nama,
-        "Jenis Kelamin": jawaban['XvrXfaJsNB6fU1Vz7Gzd'] || '-',
-        "Alamat": jawaban['73gojtM9tQiTyu5AtMMf'] || '-',
-        "Nomor WA": jawaban['PNxUs3CTdcAXqBokOd44'] || '-',
-        "Pilihan Cabang": p.pilihanCabang || '-',
+        "Jenis Kelamin": jenisKelaminOf(p) || '-',
+        "Alamat": alamatOf(p) || '-',
+        "Nomor WA": waOf(p) || '-',
+        "Pilihan Cabang": getCabang(p) || '-',
         "Foto": jawaban['BM91Ad5mqf46bOLTwKts'] || '-',
         "Dokumen": jawaban['LtIJ8fNSARelYwPMo3mI'] || '-',
       };
@@ -349,22 +403,22 @@ export default function PelamarPage() {
                     <td className="p-4 text-center">{index + 1}</td>
                     <td className="p-4 font-medium text-gray-900">
                       <div>{item.nama}</div>
-                      <div className="text-xs font-normal text-gray-500 mt-0.5">{item.jawaban?.['XvrXfaJsNB6fU1Vz7Gzd'] || '-'}</div>
+                      <div className="text-xs font-normal text-gray-500 mt-0.5">{jenisKelaminOf(item) || '-'}</div>
                     </td>
-                    <td className="p-4">{item.jawaban?.['73gojtM9tQiTyu5AtMMf'] || '-'}</td>
+                    <td className="p-4">{alamatOf(item) || '-'}</td>
                     <td className="p-4">{item.programNama}</td>
-                    <td className="p-4">{item.pilihanCabang || '-'}</td>
+                    <td className="p-4">{getCabang(item) || '-'}</td>
                     <td className="p-4 text-center">
                       <span className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusBadgeColor(item.status)}`}>{item.status}</span>
                     </td>
                     <td className="p-4 flex justify-center items-center gap-1.5">
-                      {item.jawaban?.['PNxUs3CTdcAXqBokOd44'] ? (
+                      {waOf(item) ? (
                         <a
-                          href={getWhatsAppUrl(item.jawaban['PNxUs3CTdcAXqBokOd44'], item.nama)}
+                          href={getWhatsAppUrl(waOf(item), item.nama)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="p-2 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition"
-                          title={`Hubungi via WhatsApp (${item.jawaban['PNxUs3CTdcAXqBokOd44']})`}
+                          title={`Hubungi via WhatsApp (${waOf(item)})`}
                         >
                           <WhatsAppIcon className="w-4 h-4 fill-current" />
                         </a>
