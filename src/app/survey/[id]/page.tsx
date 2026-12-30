@@ -138,7 +138,11 @@ export default function SurveyIsiPage() {
     let maxSkor = 0;
     for (const p of list) {
       if (p.tipeJawaban !== "Pilihan Ganda" || !p.pilihan || p.pilihan.length === 0) continue;
-      const bobotPertanyaan = Number(p.bobot) || 1;
+      // Bobot 0 = pertanyaan tanpa bobot (mis. Jenis Kelamin): tetap dihitung maxSkor*
+      // tapi menghasilkan 0, jadi tidak memengaruhi skor maupun maxSkor.
+      // Jangan pakai `|| 1` — itu akan mengubah 0 menjadi 1.
+      const bobotMentah = Number(p.bobot);
+      const bobotPertanyaan = Number.isFinite(bobotMentah) ? bobotMentah : 1;
       const maxOpsi = Math.max(...p.pilihan.map((o) => Number(o.bobot) || 0));
       maxSkor += maxOpsi * bobotPertanyaan;
 

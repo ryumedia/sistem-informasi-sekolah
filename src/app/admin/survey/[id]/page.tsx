@@ -18,7 +18,7 @@ import {
 } from "firebase/firestore";
 import { useUser } from "@/contexts/UserContext";
 import { isSurveyAdmin, getTargetLabel, getSurveyStatusLabel, getStatusBadgeClass, SurveyPertanyaan, SurveyPilihan } from "@/lib/survey";
-import { ArrowLeft, Plus, Pencil, Trash2, X, Loader2, BarChart3 } from "lucide-react";
+import { ArrowLeft, Plus, Pencil, Trash2, X, Loader2, BarChart3, Copy } from "lucide-react";
 
 interface SurveyDetail {
   id: string;
@@ -96,12 +96,18 @@ export default function AdminSurveyPertanyaanPage() {
     fetchData();
   }, [fetchData]);
 
-  const openModal = (item: SurveyPertanyaan | null = null) => {
+  const openModal = (item: SurveyPertanyaan | null = null, modeCopy = false) => {
     if (item) {
-      setEditingId(item.id);
+      // modeCopy: duplikasi isi pertanyaan (tipe, bobot, pilihan) = form baru,
+      // tapi pertanyaan & urutannya sengaja dikosongkan / dibuat urutan berikutnya
+      setEditingId(modeCopy ? null : item.id);
       setFormData({
-        pertanyaan: item.pertanyaan,
-        urutan: item.urutan,
+        pertanyaan: modeCopy ? "" : item.pertanyaan,
+        urutan: modeCopy
+          ? (pertanyaanList.length > 0
+              ? Math.max(...pertanyaanList.map((p) => p.urutan)) + 1
+              : 1)
+          : item.urutan,
         tipeJawaban: item.tipeJawaban,
         bobot: String(item.bobot ?? 1),
         pilihan:
@@ -127,7 +133,10 @@ export default function AdminSurveyPertanyaanPage() {
     if (!canManage) return alert("Hanya Admin yang dapat mengubah pertanyaan.");
     if (!formData.pertanyaan.trim()) return alert("Pertanyaan wajib diisi.");
 
-    const bobot = Number(formData.bobot) || 1;
+    // PENTING: jangan pakai `|| 1` di sini — bobot 0 adalah nilai sah (pertanyaan tanpa bobot),
+    // `0 || 1` akan mengubahnya menjadi 1. Hanya fallback bila nilai kosong/NaN.
+    const bobotMentah = Number(formData.bobot);
+    const bobot = Number.isFinite(bobotMentah) ? Math.max(0, bobotMentah) : 1;
     const dataToSave: Record<string, unknown> = {
       pertanyaan: formData.pertanyaan.trim(),
       urutan: Number(formData.urutan) || 1,
@@ -278,6 +287,13 @@ export default function AdminSurveyPertanyaanPage() {
                               <Pencil className="w-4 h-4" />
                             </button>
                             <button
+                              onClick={() => openModal(item, true)}
+                              className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
+                              title="Copy pertanyaan (duplikat pilihan & bobot)"
+                            >
+                              <Copy className="w-4 h-4" />
+                            </button>
+                            <button
                               onClick={() => handleDelete(item.id)}
                               className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition"
                               title="Hapus"
@@ -353,15 +369,19 @@ export default function AdminSurveyPertanyaanPage() {
                   </label>
                   <input
                     type="number"
-                    min={1}
+                    min={0}
                     value={formData.bobot}
                     onChange={(e) => setFormData({ ...formData, bobot: e.target.value })}
                     className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none"
                   />
+                  <p className="text-xs text-gray-500 mt-1">
+                    Isi 0 bila pertanyaan tidak memiliki bobot (mis. Jenis Kelamin).
+                  </p>
                 </div>
               </div>
               <p className="text-xs text-gray-500 -mt-2">
                 Bobot pertanyaan & bobot opsi hanya dihitung untuk Pilihan Ganda. Jawaban terbuka hanya ditampilkan sebagai catatan.
+                Pertanyaan dengan bobot 0 tetap wajib dijawab, tapi tidak memengaruhi skor.
               </p>
 
               {formData.tipeJawaban === "Pilihan Ganda" && (
@@ -384,6 +404,7 @@ export default function AdminSurveyPertanyaanPage() {
                       />
                       <input
                         type="number"
+                        min={0}
                         placeholder="Bobot"
                         value={p.bobot}
                         onChange={(e) => {
