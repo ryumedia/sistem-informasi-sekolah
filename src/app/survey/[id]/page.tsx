@@ -26,6 +26,8 @@ import {
   getSurveyStatusLabel,
   getStatusBadgeClass,
   tsToDate,
+  hitungSkorSurvey,
+  kelompokkanPertanyaanPerBagian,
 } from "@/lib/survey";
 import { ArrowLeft, Loader2, Send, Save, ShieldAlert } from "lucide-react";
 import { format } from "date-fns";
@@ -132,28 +134,9 @@ export default function SurveyIsiPage() {
 
   const bisaDiisi = survey ? isSurveyBisaDiisi(survey) : false;
 
-  // Hitung skor dari jawaban (hanya pilihan ganda)
-  const hitungSkor = (jawabanMap: Record<string, string | number>, list: SurveyPertanyaan[]) => {
-    let skor = 0;
-    let maxSkor = 0;
-    for (const p of list) {
-      if (p.tipeJawaban !== "Pilihan Ganda" || !p.pilihan || p.pilihan.length === 0) continue;
-      // Bobot 0 = pertanyaan tanpa bobot (mis. Jenis Kelamin): tetap dihitung maxSkor*
-      // tapi menghasilkan 0, jadi tidak memengaruhi skor maupun maxSkor.
-      // Jangan pakai `|| 1` — itu akan mengubah 0 menjadi 1.
-      const bobotMentah = Number(p.bobot);
-      const bobotPertanyaan = Number.isFinite(bobotMentah) ? bobotMentah : 1;
-      const maxOpsi = Math.max(...p.pilihan.map((o) => Number(o.bobot) || 0));
-      maxSkor += maxOpsi * bobotPertanyaan;
-
-      const idx = jawabanMap[p.id];
-      if (typeof idx === "number" && p.pilihan[idx]) {
-        skor += (Number(p.pilihan[idx].bobot) || 0) * bobotPertanyaan;
-      }
-    }
-    const persentase = maxSkor > 0 ? Math.round((skor / maxSkor) * 1000) / 10 : 0;
-    return { skor, maxSkor, persentase };
-  };
+  // Hitung skor dari jawaban (total + per bagian). Aturan ada di lib/survey.ts.
+  const hitungSkor = (jawabanMap: Record<string, string | number>, list: SurveyPertanyaan[]) =>
+    hitungSkorSurvey(jawabanMap, list, survey?.bagian || []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,7 +151,7 @@ export default function SurveyIsiPage() {
       }
     }
 
-    const { skor, maxSkor, persentase } = hitungSkor(jawaban, pertanyaanList);
+    const { skor, maxSkor, persentase, skorBagian } = hitungSkor(jawaban, pertanyaanList);
 
     setIsSubmitting(true);
     try {
@@ -182,6 +165,7 @@ export default function SurveyIsiPage() {
         skor,
         maxSkor,
         persentase,
+        skorBagian,
         jawaban,
         submittedAt: existingAnswer ? existingAnswer.submittedAt || serverTimestamp() : serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -203,6 +187,12 @@ export default function SurveyIsiPage() {
         return v !== undefined && v !== null && v !== "";
       }).length,
     [pertanyaanList, jawaban]
+  );
+
+  // Pertanyaan dikelompokkan per bagian
+  const grupBagian = useMemo(
+    () => kelompokkanPertanyaanPerBagian(pertanyaanList, survey?.bagian || []),
+    [pertanyaanList, survey?.bagian]
   );
 
   if (!authResolved || loading) {
@@ -290,46 +280,61 @@ export default function SurveyIsiPage() {
                 </div>
               )}
 
-              {pertanyaanList.map((p, index) => {
-                const val = jawaban[p.id];
-                return (
-                  <div key={p.id} className="space-y-2">
-                    <label className="block text-sm font-semibold text-gray-800">
-                      {index + 1}. {p.pertanyaan}
-                    </label>
-                    {p.tipeJawaban === "Jawaban Terbuka" ? (
-                      <textarea
-                        rows={3}
-                        disabled={readOnly}
-                        value={typeof val === "string" ? val : ""}
-                        onChange={(e) => setJawaban({ ...jawaban, [p.id]: e.target.value })}
-                        className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none disabled:bg-gray-100 text-sm"
-                        required={!readOnly}
-                      />
-                    ) : (
-                      <div className="space-y-1.5">
-                        {(p.pilihan || []).map((opsi, i) => (
-                          <label
-                            key={i}
-                            className="flex items-center gap-3 p-2 rounded-lg hover:bg-gray-50 cursor-pointer"
-                          >
-                            <input
-                              type="radio"
-                              name={p.id}
-                              checked={val === i}
-                              disabled={readOnly}
-                              onChange={() => setJawaban({ ...jawaban, [p.id]: i })}
-                              className="h-4 w-4 accent-[#581c87]"
-                              required={!readOnly}
-                            />
-                            <span className="text-sm text-gray-700">{opsi.teks}</span>
-                          </label>
-                        ))}
-                      </div>
+              {grupBagian.map((grup, gi) => (
+                <div key={grup.id ?? "__tanpa__"} className="space-y-4">
+                  <div className="border-l-4 border-[#581c87] pl-3">
+                    <h2 className="text-sm font-bold text-gray-800 uppercase tracking-wide">
+                      {grup.id !== null ? `${gi + 1}. ${grup.nama}` : "Tanpa Bagian"}
+                    </h2>
+                    {grup.id !== null && (survey.bagian || []).find((b) => b.id === grup.id)?.deskripsi && (
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        {(survey.bagian || []).find((b) => b.id === grup.id)?.deskripsi}
+                      </p>
                     )}
                   </div>
-                );
-              })}
+                  {grup.pertanyaan.map((p) => {
+                    const val = jawaban[p.id];
+                    const nomor = pertanyaanList.findIndex((q) => q.id === p.id) + 1;
+                    return (
+                      <div key={p.id} className="space-y-2">
+                        <label className="block text-sm font-semibold text-gray-800">
+                          {nomor}. {p.pertanyaan}
+                        </label>
+                        {p.tipeJawaban === "Jawaban Terbuka" ? (
+                          <textarea
+                            rows={3}
+                            disabled={readOnly}
+                            value={typeof val === "string" ? val : ""}
+                            onChange={(e) => setJawaban({ ...jawaban, [p.id]: e.target.value })}
+                            className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none disabled:bg-gray-100 text-sm"
+                            required={!readOnly}
+                          />
+                        ) : (
+                          <div className="space-y-1.5">
+                            {(p.pilihan || []).map((opsi, i) => (
+                              <label
+                                key={i}
+                                className="flex items-center gap-3 p-2 rounded-lg hover:bg-gray-50 cursor-pointer"
+                              >
+                                <input
+                                  type="radio"
+                                  name={p.id}
+                                  checked={val === i}
+                                  disabled={readOnly}
+                                  onChange={() => setJawaban({ ...jawaban, [p.id]: i })}
+                                  className="h-4 w-4 accent-[#581c87]"
+                                  required={!readOnly}
+                                />
+                                <span className="text-sm text-gray-700">{opsi.teks}</span>
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
 
               {survey.anonim && !readOnly && (
                 <div className="flex items-start gap-2 border-t border-gray-100 pt-4">

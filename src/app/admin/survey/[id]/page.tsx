@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo, Fragment } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { db } from "@/lib/firebase";
@@ -17,8 +17,17 @@ import {
   limit,
 } from "firebase/firestore";
 import { useUser } from "@/contexts/UserContext";
-import { isSurveyAdmin, getTargetLabel, getSurveyStatusLabel, getStatusBadgeClass, SurveyPertanyaan, SurveyPilihan } from "@/lib/survey";
-import { ArrowLeft, Plus, Pencil, Trash2, X, Loader2, BarChart3, Copy } from "lucide-react";
+import {
+  isSurveyAdmin,
+  getTargetLabel,
+  getSurveyStatusLabel,
+  getStatusBadgeClass,
+  SurveyPertanyaan,
+  SurveyPilihan,
+  SurveyBagian,
+  kelompokkanPertanyaanPerBagian,
+} from "@/lib/survey";
+import { ArrowLeft, Plus, Pencil, Trash2, X, Loader2, BarChart3, Copy, Layers } from "lucide-react";
 
 interface SurveyDetail {
   id: string;
@@ -26,6 +35,7 @@ interface SurveyDetail {
   deskripsi?: string;
   status?: string;
   target?: import("@/lib/survey").SurveyTarget;
+  bagian?: SurveyBagian[];
 }
 
 interface FormPilihan {
@@ -39,6 +49,7 @@ interface FormState {
   tipeJawaban: "Jawaban Terbuka" | "Pilihan Ganda";
   bobot: string;
   pilihan: FormPilihan[];
+  bagianId: string; // "" = tanpa bagian
 }
 
 const initialForm: FormState = {
@@ -47,6 +58,7 @@ const initialForm: FormState = {
   tipeJawaban: "Jawaban Terbuka",
   bobot: "1",
   pilihan: [{ teks: "", bobot: "1" }],
+  bagianId: "",
 };
 
 export default function AdminSurveyPertanyaanPage() {
@@ -114,6 +126,7 @@ export default function AdminSurveyPertanyaanPage() {
           item.pilihan && item.pilihan.length > 0
             ? item.pilihan.map((p) => ({ teks: p.teks, bobot: String(p.bobot ?? 1) }))
             : [{ teks: "", bobot: "1" }],
+        bagianId: item.bagianId || "",
       });
     } else {
       setEditingId(null);
@@ -121,7 +134,7 @@ export default function AdminSurveyPertanyaanPage() {
         pertanyaanList.length > 0
           ? Math.max(...pertanyaanList.map((p) => p.urutan)) + 1
           : 1;
-      setFormData({ ...initialForm, urutan: nextUrutan });
+      setFormData({ ...initialForm, urutan: nextUrutan, bagianId: "" });
     }
     setIsModalOpen(true);
   };
@@ -142,6 +155,7 @@ export default function AdminSurveyPertanyaanPage() {
       urutan: Number(formData.urutan) || 1,
       tipeJawaban: formData.tipeJawaban,
       bobot,
+      bagianId: formData.bagianId || "",
     };
 
     if (formData.tipeJawaban === "Pilihan Ganda") {
@@ -187,6 +201,92 @@ export default function AdminSurveyPertanyaanPage() {
     }
   };
 
+  // ===== Bagian / Section =====
+  const bagianList = useMemo<SurveyBagian[]>(() => survey?.bagian || [], [survey]);
+
+  const [isBagianModalOpen, setIsBagianModalOpen] = useState(false);
+  const [editingBagianId, setEditingBagianId] = useState<string | null>(null);
+  const [bagianForm, setBagianForm] = useState({ nama: "", deskripsi: "" });
+
+  const openBagianModal = (b?: SurveyBagian) => {
+    if (!canManage) return alert("Hanya Admin yang dapat mengubah bagian.");
+    setEditingBagianId(b ? b.id : null);
+    setBagianForm({ nama: b?.nama || "", deskripsi: b?.deskripsi || "" });
+    setIsBagianModalOpen(true);
+  };
+  const closeBagianModal = () => {
+    setIsBagianModalOpen(false);
+    setEditingBagianId(null);
+    setBagianForm({ nama: "", deskripsi: "" });
+  };
+
+  const simpanBagianList = async (next: SurveyBagian[]) => {
+    await updateDoc(doc(db, "survey", surveyId), { bagian: next });
+    setSurvey((prev) => (prev ? { ...prev, bagian: next } : prev));
+  };
+
+  const handleSubmitBagian = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canManage) return alert("Hanya Admin yang dapat mengubah bagian.");
+    const nama = bagianForm.nama.trim();
+    if (!nama) return alert("Nama bagian wajib diisi.");
+
+    setIsSubmitting(true);
+    try {
+      if (editingBagianId) {
+        const next = bagianList.map((b) =>
+          b.id === editingBagianId ? { ...b, nama, deskripsi: bagianForm.deskripsi.trim() } : b
+        );
+        await simpanBagianList(next);
+        alert("Bagian berhasil diperbarui.");
+      } else {
+        const baru: SurveyBagian = {
+          id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          nama,
+          deskripsi: bagianForm.deskripsi.trim(),
+        };
+        await simpanBagianList([...bagianList, baru]);
+        alert("Bagian berhasil ditambahkan.");
+      }
+      closeBagianModal();
+    } catch (error) {
+      console.error("Error saving bagian:", error);
+      alert("Gagal menyimpan bagian.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteBagian = async (b: SurveyBagian) => {
+    if (!canManage) return alert("Hanya Admin yang dapat mengubah bagian.");
+    const jumlah = pertanyaanList.filter((p) => p.bagianId === b.id).length;
+    const pesan = jumlah > 0
+      ? `Bagian "${b.nama}" berisi ${jumlah} pertanyaan. Pertanyaan tersebut akan menjadi "Tanpa Bagian". Lanjutkan hapus?`
+      : `Yakin ingin menghapus bagian "${b.nama}"?`;
+    if (!confirm(pesan)) return;
+    try {
+      await simpanBagianList(bagianList.filter((x) => x.id !== b.id));
+      // Lepaskan pertanyaan dari bagian yang dihapus
+      const terkait = pertanyaanList.filter((p) => p.bagianId === b.id);
+      if (terkait.length > 0) {
+        await Promise.all(
+          terkait.map((p) => updateDoc(doc(db, `survey/${surveyId}/pertanyaan`, p.id), { bagianId: "" }))
+        );
+        setPertanyaanList((prev) => prev.map((p) => (p.bagianId === b.id ? { ...p, bagianId: "" } : p)));
+      }
+      alert("Bagian berhasil dihapus.");
+    } catch (error) {
+      console.error("Error deleting bagian:", error);
+      alert("Gagal menghapus bagian.");
+    }
+  };
+
+  // Kelompokkan pertanyaan per bagian untuk tampilan tabel
+  const grupBagian = useMemo(
+    () => kelompokkanPertanyaanPerBagian(pertanyaanList, bagianList),
+    [pertanyaanList, bagianList]
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -222,12 +322,20 @@ export default function AdminSurveyPertanyaanPage() {
             <BarChart3 className="w-4 h-4" /> Lihat Hasil
           </Link>
           {canManage && (
-            <button
-              onClick={() => openModal()}
-              className="bg-[#581c87] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#45156b] transition"
-            >
-              <Plus className="w-4 h-4" /> Tambah Pertanyaan
-            </button>
+            <>
+              <button
+                onClick={() => openBagianModal()}
+                className="border border-[#581c87] text-[#581c87] px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-purple-50 transition text-sm"
+              >
+                <Layers className="w-4 h-4" /> Kelola Bagian
+              </button>
+              <button
+                onClick={() => openModal()}
+                className="bg-[#581c87] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#45156b] transition"
+              >
+                <Plus className="w-4 h-4" /> Tambah Pertanyaan
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -258,53 +366,68 @@ export default function AdminSurveyPertanyaanPage() {
                   </td>
                 </tr>
               ) : (
-                pertanyaanList.map((item) => (
-                  <tr key={item.id} className="hover:bg-gray-50">
-                    <td className="p-4 align-top">
-                      <div className="font-medium text-gray-900">{item.pertanyaan}</div>
-                      {item.tipeJawaban === "Pilihan Ganda" && item.pilihan && (
-                        <div className="mt-1 text-xs text-gray-500 space-y-0.5">
-                          {item.pilihan.map((p, i) => (
-                            <div key={i}>
-                              • {p.teks} <span className="text-gray-400">(bobot {p.bobot})</span>
-                            </div>
-                          ))}
+                grupBagian.map((grup) => (
+                  <Fragment key={grup.id ?? "__tanpa__"}>
+                    <tr className="bg-purple-50/60">
+                      <td colSpan={5} className="p-3">
+                        <div className="flex items-center gap-2 font-bold text-[#581c87] uppercase text-xs tracking-wide">
+                          <Layers className="w-4 h-4" />
+                          {grup.id !== null ? grup.nama : "Tanpa Bagian"}
+                          <span className="font-normal normal-case text-gray-500">
+                            ({grup.pertanyaan.length} pertanyaan)
+                          </span>
                         </div>
-                      )}
-                    </td>
-                    <td className="p-4 text-center align-top">{item.urutan}</td>
-                    <td className="p-4 align-top">{item.tipeJawaban}</td>
-                    <td className="p-4 text-center align-top">{item.bobot}</td>
-                    <td className="p-4 align-top">
-                      <div className="flex justify-center items-center gap-2">
-                        {canManage && (
-                          <>
-                            <button
-                              onClick={() => openModal(item)}
-                              className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition"
-                              title="Edit"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => openModal(item, true)}
-                              className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
-                              title="Copy pertanyaan (duplikat pilihan & bobot)"
-                            >
-                              <Copy className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => handleDelete(item.id)}
-                              className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition"
-                              title="Hapus"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
+                      </td>
+                    </tr>
+                    {grup.pertanyaan.map((item) => (
+                      <tr key={item.id} className="hover:bg-gray-50">
+                        <td className="p-4 align-top">
+                          <div className="font-medium text-gray-900">{item.pertanyaan}</div>
+                          {item.tipeJawaban === "Pilihan Ganda" && item.pilihan && (
+                            <div className="mt-1 text-xs text-gray-500 space-y-0.5">
+                              {item.pilihan.map((p, i) => (
+                                <div key={i}>
+                                  • {p.teks} <span className="text-gray-400">(bobot {p.bobot})</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-4 text-center align-top">{item.urutan}</td>
+                        <td className="p-4 align-top">{item.tipeJawaban}</td>
+                        <td className="p-4 text-center align-top">{item.bobot}</td>
+                        <td className="p-4 align-top">
+                          <div className="flex justify-center items-center gap-2">
+                            {canManage && (
+                              <>
+                                <button
+                                  onClick={() => openModal(item)}
+                                  className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                                  title="Edit"
+                                >
+                                  <Pencil className="w-4 h-4" />
+                                </button>
+                                <button
+                                  onClick={() => openModal(item, true)}
+                                  className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
+                                  title="Copy pertanyaan (duplikat pilihan & bobot)"
+                                >
+                                  <Copy className="w-4 h-4" />
+                                </button>
+                                <button
+                                  onClick={() => handleDelete(item.id)}
+                                  className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition"
+                                  title="Hapus"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
                 ))
               )}
             </tbody>
@@ -325,6 +448,24 @@ export default function AdminSurveyPertanyaanPage() {
               </button>
             </div>
             <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Bagian</label>
+                <select
+                  value={formData.bagianId}
+                  onChange={(e) => setFormData({ ...formData, bagianId: e.target.value })}
+                  className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none bg-white"
+                >
+                  <option value="">— Tanpa Bagian —</option>
+                  {bagianList.map((b) => (
+                    <option key={b.id} value={b.id}>{b.nama}</option>
+                  ))}
+                </select>
+                {bagianList.length === 0 && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    Belum ada bagian. Klik &quot;Kelola Bagian&quot; untuk membuat bagian baru.
+                  </p>
+                )}
+              </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Pertanyaan</label>
                 <textarea
@@ -462,6 +603,109 @@ export default function AdminSurveyPertanyaanPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Kelola Bagian */}
+      {isBagianModalOpen && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-xl overflow-hidden">
+            <div className="p-4 border-b flex justify-between items-center bg-gray-50">
+              <h3 className="font-bold text-gray-800 flex items-center gap-2">
+                <Layers className="w-5 h-5 text-[#581c87]" /> Kelola Bagian Survey
+              </h3>
+              <button onClick={closeBagianModal} className="text-gray-400 hover:text-gray-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+              {/* Daftar bagian */}
+              {bagianList.length === 0 ? (
+                <p className="text-sm text-gray-500 italic">Belum ada bagian.</p>
+              ) : (
+                <div className="space-y-2">
+                  {bagianList.map((b, i) => {
+                    const jumlah = pertanyaanList.filter((p) => p.bagianId === b.id).length;
+                    return (
+                      <div key={b.id} className="flex items-center gap-3 border rounded-lg p-3">
+                        <span className="w-6 h-6 rounded-full bg-purple-100 text-[#581c87] text-xs font-bold flex items-center justify-center shrink-0">
+                          {i + 1}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium text-gray-900 truncate">{b.nama}</p>
+                          {b.deskripsi && (
+                            <p className="text-xs text-gray-500 truncate">{b.deskripsi}</p>
+                          )}
+                          <p className="text-xs text-gray-400">{jumlah} pertanyaan</p>
+                        </div>
+                        <button
+                          onClick={() => openBagianModal(b)}
+                          className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg"
+                          title="Edit bagian"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteBagian(b)}
+                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
+                          title="Hapus bagian"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Form tambah/edit bagian */}
+              <form onSubmit={handleSubmitBagian} className="border-t pt-4 space-y-3">
+                <p className="text-sm font-semibold text-gray-700">
+                  {editingBagianId ? "Edit Bagian" : "Tambah Bagian Baru"}
+                </p>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Nama Bagian</label>
+                  <input
+                    required
+                    type="text"
+                    value={bagianForm.nama}
+                    onChange={(e) => setBagianForm({ ...bagianForm, nama: e.target.value })}
+                    className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none text-sm"
+                    placeholder="Contoh: KEPUASAN TERHADAP PROGRAM PENDIDIKAN"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Deskripsi <span className="text-gray-400 font-normal">(opsional)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={bagianForm.deskripsi}
+                    onChange={(e) => setBagianForm({ ...bagianForm, deskripsi: e.target.value })}
+                    className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none text-sm"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  {editingBagianId && (
+                    <button
+                      type="button"
+                      onClick={closeBagianModal}
+                      className="px-4 py-2 text-sm font-medium text-gray-700 rounded-lg hover:bg-gray-200"
+                    >
+                      Batal Edit
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="bg-[#581c87] text-white px-4 py-2 rounded-lg text-sm hover:bg-[#45156b] transition disabled:opacity-50 flex items-center gap-1"
+                  >
+                    <Plus className="w-4 h-4" /> {editingBagianId ? "Simpan Perubahan" : "Tambah Bagian"}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         </div>
       )}

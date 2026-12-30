@@ -2,15 +2,16 @@
  * Tipe data & helper bersama untuk fitur Survey.
  *
  * Struktur Firestore:
- *   survey/{surveyId}
- *     judul, deskripsi, status, tanggalMulai, tanggalSelesai,
- *     anonim, izinkanSembunyikanNama? (dipakai sebagai flag "anonim" = peserta boleh menyembunyikan nama)
- *     target: SurveyTarget
- *   survey/{surveyId}/pertanyaan/{pid}
- *     pertanyaan, urutan, tipeJawaban, bobot, pilihan[]
- *   survey/{surveyId}/jawaban/{userId}
- *     userId, nama, role, cabang, kelas, anonim, submittedAt, updatedAt,
- *     skor, maxSkor, persentase, jawaban
+  survey/{surveyId}
+    judul, deskripsi, status, tanggalMulai, tanggalSelesai,
+    anonim, izinkanSembunyikanNama? (dipakai sebagai flag "anonim" = peserta boleh menyembunyikan nama)
+    target: SurveyTarget
+    bagian?: SurveyBagian[]   // daftar bagian/section (opsional, urut)
+  survey/{surveyId}/pertanyaan/{pid}
+    pertanyaan, urutan, tipeJawaban, bobot, pilihan[], bagianId?
+  survey/{surveyId}/jawaban/{userId}
+    userId, nama, role, cabang, kelas, anonim, submittedAt, updatedAt,
+    skor, maxSkor, persentase, jawaban, skorBagian?
  */
 
 import { Timestamp } from "firebase/firestore";
@@ -38,6 +39,19 @@ export interface SurveyPertanyaan {
   bobot: number;
   /** Opsi pilihan ganda, masing-masing punya bobot */
   pilihan?: SurveyPilihan[];
+  /** ID bagian (SurveyBagian.id). Kosong = pertanyaan di luar bagian. */
+  bagianId?: string;
+}
+
+/**
+ * Bagian/section pada survey, mis. "KEPUASAN TERHADAP PROGRAM PENDIDIKAN".
+ * Disimpan di dokumen survey (`survey.bagian`) — urutan mengikuti array.
+ */
+export interface SurveyBagian {
+  /** ID unik dalam satu survey (mis. "b_...") */
+  id: string;
+  nama: string;
+  deskripsi?: string;
 }
 
 export interface SurveyTarget {
@@ -60,6 +74,8 @@ export interface Survey {
   tanggalSelesai?: Timestamp | { toDate: () => Date } | Date | null;
   /** Bila true, peserta boleh memilih menyembunyikan nama pada hasil */
   anonim?: boolean;
+  /** Daftar bagian/section survey (urut). Boleh kosong. */
+  bagian?: SurveyBagian[];
   createdAt?: Timestamp | { toDate: () => Date } | Date | null;
   target: SurveyTarget;
 }
@@ -79,6 +95,118 @@ export interface SurveyJawaban {
   persentase: number;
   /** Jawaban: pilihan ganda = index opsi (number), terbuka = string */
   jawaban: Record<string, string | number>;
+  /** Skor per bagian, dihitung saat submit (kunci = SurveyBagian.id) */
+  skorBagian?: Record<string, SkorBagian>;
+}
+
+export interface SkorBagian {
+  skor: number;
+  maxSkor: number;
+  persentase: number;
+  /** Jumlah pertanyaan berbobot (>0) pada bagian yang ikut dihitung */
+  jumlahDihitung: number;
+}
+
+/**
+ * Hitung skor (total + per bagian) dari jawaban.
+ *
+ * Aturan bobot:
+ * - Hanya pertanyaan "Pilihan Ganda" yang dihitung.
+ * - Bobot pertanyaan 0 = pertanyaan tanpa bobot (mis. Jenis Kelamin):
+ *   tidak memengaruhi skor maupun maxSkor. (Jangan pakai `|| 1`!)
+ * - "Jumlah dihitung" untuk bagian = pertanyaan pilihan ganda dengan bobot > 0
+ *   yang punya minimal satu opsi bobot > 0.
+ *
+ * `bagianId` pertanyaan harus diisi (`undefined` = di luar bagian). Bila jawaban lama
+ * sudah punya `skorBagian`, nilai itu yang dipakai untuk bagian yang sudah tidak ada.
+ */
+export function hitungSkorSurvey(
+  jawabanMap: Record<string, string | number>,
+  list: SurveyPertanyaan[],
+  bagianList: SurveyBagian[] = []
+): { skor: number; maxSkor: number; persentase: number; skorBagian: Record<string, SkorBagian> } {
+  let skor = 0;
+  let maxSkor = 0;
+  const perBagian: Record<string, { skor: number; maxSkor: number; jumlahDihitung: number }> = {};
+  for (const b of bagianList) perBagian[b.id] = { skor: 0, maxSkor: 0, jumlahDihitung: 0 };
+
+  for (const p of list) {
+    if (p.tipeJawaban !== "Pilihan Ganda" || !p.pilihan || p.pilihan.length === 0) continue;
+    const bobotMentah = Number(p.bobot);
+    const bobotPertanyaan = Number.isFinite(bobotMentah) ? bobotMentah : 1;
+    const maxOpsi = Math.max(...p.pilihan.map((o) => Number(o.bobot) || 0));
+    const nilaiMax = maxOpsi * bobotPertanyaan;
+    const nilai = (() => {
+      const idx = jawabanMap[p.id];
+      if (typeof idx === "number" && p.pilihan![idx]) {
+        return (Number(p.pilihan![idx].bobot) || 0) * bobotPertanyaan;
+      }
+      return 0;
+    })();
+
+    skor += nilai;
+    maxSkor += nilaiMax;
+
+    if (p.bagianId && perBagian[p.bagianId]) {
+      perBagian[p.bagianId].skor += nilai;
+      perBagian[p.bagianId].maxSkor += nilaiMax;
+      if (nilaiMax > 0) perBagian[p.bagianId].jumlahDihitung += 1;
+    }
+  }
+
+  const skorBagian: Record<string, SkorBagian> = {};
+  for (const [id, v] of Object.entries(perBagian)) {
+    skorBagian[id] = {
+      skor: v.skor,
+      maxSkor: v.maxSkor,
+      persentase: v.maxSkor > 0 ? Math.round((v.skor / v.maxSkor) * 1000) / 10 : 0,
+      jumlahDihitung: v.jumlahDihitung,
+    };
+  }
+
+  return {
+    skor,
+    maxSkor,
+    persentase: maxSkor > 0 ? Math.round((skor / maxSkor) * 1000) / 10 : 0,
+    skorBagian,
+  };
+}
+
+/** ID bagian "di luar bagian" (untuk pertanyaan lama / belum diberi bagian). */
+export const BAGIAN_TANPA = "__TANPA_BAGIAN__";
+
+/** Pilihan bagian untuk form. `null` = tanpa bagian. */
+export interface GrupBagian {
+  id: string | null;
+  nama: string;
+  pertanyaan: SurveyPertanyaan[];
+}
+
+/**
+ * Kelompokkan pertanyaan menurut bagian (urutan: bagian sesuai array `bagianList`,
+ * pertanyaan di dalamnya tetap sesuai urutan masukan; pertanyaan tanpa bagian diletakkan di akhir).
+ */
+export function kelompokkanPertanyaanPerBagian(
+  pertanyaanList: SurveyPertanyaan[],
+  bagianList: SurveyBagian[] = []
+): GrupBagian[] {
+  const map = new Map<string | null, SurveyPertanyaan[]>();
+  for (const b of bagianList) map.set(b.id, []);
+  map.set(null, []);
+
+  for (const p of pertanyaanList) {
+    const key = p.bagianId && map.has(p.bagianId) ? p.bagianId : null;
+    map.get(key)!.push(p);
+  }
+
+  const hasil: GrupBagian[] = [];
+  for (const b of bagianList) {
+    const qs = map.get(b.id) || [];
+    if (qs.length > 0) hasil.push({ id: b.id, nama: b.nama, pertanyaan: qs });
+  }
+  const tanpa = map.get(null) || [];
+  if (tanpa.length > 0) hasil.push({ id: null, nama: "Tanpa Bagian", pertanyaan: tanpa });
+  return hasil;
 }
 
 /** Konversi timestamp-like (Timestamp/Date/object) ke Date, atau null. */

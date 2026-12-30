@@ -25,6 +25,9 @@ import {
   getSurveyStatusLabel,
   getStatusBadgeClass,
   tsToDate,
+  SurveyBagian,
+  kelompokkanPertanyaanPerBagian,
+  hitungSkorSurvey,
 } from "@/lib/survey";
 import { DEFAULT_PAGE_SIZE } from "@/lib/firestoreQuery";
 import {
@@ -170,6 +173,57 @@ export default function AdminSurveyHasilPage() {
     return { rataSkor, rataPersen, nilaiMax, perPertanyaan };
   }, [filtered, pertanyaanList]);
 
+  // === Skor per bagian ===
+  // Sumber utama: `skorBagian` yang tersimpan di dokumen jawaban (dihitung saat submit).
+  // Bila jawaban lama belum punya `skorBagian`, hitung ulang dari `jawaban` memakai aturan yang sama.
+  const bagianList: SurveyBagian[] = useMemo(() => survey?.bagian || [], [survey]);
+
+  const resumeBagian = useMemo(() => {
+    const grup = kelompokkanPertanyaanPerBagian(pertanyaanList, bagianList);
+    return grup.map((g) => {
+      let totalSkor = 0;
+      let totalMax = 0;
+      let jumlahRespondenTerhitung = 0;
+      filtered.forEach((j) => {
+        // Bila ada skorBagian tersimpan (dan bagian masih ada), pakai itu
+        const sbTersimpan = g.id ? j.skorBagian?.[g.id] : undefined;
+        if (sbTersimpan) {
+          totalSkor += sbTersimpan.skor;
+          totalMax += sbTersimpan.maxSkor;
+          if (sbTersimpan.maxSkor > 0) jumlahRespondenTerhitung += 1;
+        } else {
+          // fallback: hitung dari jawaban (aturan sama dengan saat submit)
+          const local = hitungSkorSurvey(
+            j.jawaban || {},
+            g.pertanyaan,
+            g.id ? [{ id: g.id, nama: g.nama }] : []
+          );
+          // Untuk bagian ber-id, ambil hasil bagian itu. Untuk grup "Tanpa Bagian" (id null),
+          // ambil skor total dari pertanyaan grup itu saja.
+          const sb = g.id
+            ? local.skorBagian[g.id]
+            : { skor: local.skor, maxSkor: local.maxSkor };
+          if (sb && sb.maxSkor > 0) {
+            totalSkor += sb.skor;
+            totalMax += sb.maxSkor;
+            jumlahRespondenTerhitung += 1;
+          }
+        }
+      });
+      const rataPersen =
+        jumlahRespondenTerhitung > 0 ? Math.round((totalSkor / totalMax) * 1000) / 10 : 0;
+      return {
+        id: g.id,
+        nama: g.nama,
+        pertanyaan: g.pertanyaan,
+        totalSkor,
+        totalMax,
+        jumlahResponden: jumlahRespondenTerhitung,
+        rataPersen,
+      };
+    });
+  }, [filtered, pertanyaanList, bagianList]);
+
   const handleExport = () => {
     if (filtered.length === 0) return alert("Tidak ada data untuk diekspor.");
 
@@ -200,6 +254,17 @@ export default function AdminSurveyHasilPage() {
       }
     });
 
+    // Sheet 1b: Skor per bagian
+    const bagianRows = resumeBagian.map((b, i) => ({
+      No: b.id !== null ? i + 1 : "-",
+      Bagian: b.nama,
+      "Jumlah Pertanyaan": b.pertanyaan.length,
+      "Jumlah Responden": b.jumlahResponden,
+      "Total Skor": b.totalSkor,
+      "Max Skor": b.totalMax,
+      "Rata Persentase (%)": b.rataPersen,
+    }));
+
     // Sheet 2: Jawaban per responden
     const detailRows = filtered.map((j, i) => {
       const row: Record<string, string | number> = {
@@ -226,6 +291,7 @@ export default function AdminSurveyHasilPage() {
     });
 
     const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(bagianRows), "Per Bagian");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumeRows), "Resume");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailRows), "Jawaban");
     XLSX.writeFile(
@@ -360,6 +426,43 @@ export default function AdminSurveyHasilPage() {
           </button>
         )}
       </div>
+
+      {/* Skor per bagian */}
+      {resumeBagian.length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+          <div className="p-4 border-b bg-gray-50">
+            <h2 className="font-bold text-gray-800">Skor Per Bagian</h2>
+          </div>
+          <div className="divide-y divide-gray-100">
+            {resumeBagian.map((b, i) => (
+              <div key={b.id ?? "__tanpa__"} className="p-4">
+                <div className="flex items-start justify-between gap-4 mb-2">
+                  <div>
+                    <p className="font-semibold text-gray-800">
+                      {b.id !== null ? `${i + 1}. ${b.nama}` : b.nama}
+                    </p>
+                    <p className="text-xs text-gray-500">
+                      {b.pertanyaan.length} pertanyaan • {b.jumlahResponden} responden terhitung
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-xl font-bold text-[#581c87]">{b.rataPersen.toFixed(1)}%</p>
+                    <p className="text-xs text-gray-500">
+                      {b.totalSkor} / {b.totalMax}
+                    </p>
+                  </div>
+                </div>
+                <div className="w-full bg-gray-100 rounded-full h-2 overflow-hidden">
+                  <div
+                    className="bg-[#581c87] h-2 rounded-full transition-all"
+                    style={{ width: `${Math.min(100, b.rataPersen)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Resume per pertanyaan */}
       <div className="space-y-4">
