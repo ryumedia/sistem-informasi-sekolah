@@ -11,6 +11,7 @@ import {
   getDocs,
   doc,
   getDoc,
+  deleteDoc,
   limit,
 } from "firebase/firestore";
 import { useUser } from "@/contexts/UserContext";
@@ -38,6 +39,7 @@ import {
   Users,
   Filter,
   ShieldAlert,
+  Trash2,
 } from "lucide-react";
 import { format } from "date-fns";
 import { id as localeId } from "date-fns/locale";
@@ -223,6 +225,25 @@ export default function AdminSurveyHasilPage() {
       };
     });
   }, [filtered, pertanyaanList, bagianList]);
+
+  // Hapus jawaban responden beserta dokumennya
+  const handleDeleteJawaban = async (j: SurveyJawaban) => {
+    const label = j.anonim ? "responden anonim" : j.nama || j.id;
+    if (
+      !confirm(
+        `Yakin ingin menghapus jawaban ${label}? Semua jawaban responden ini akan dihapus permanen dan tidak dapat dikembalikan.`
+      )
+    )
+      return;
+    try {
+      await deleteDoc(doc(db, `survey/${surveyId}/jawaban`, j.id));
+      setJawabanList((prev) => prev.filter((x) => x.id !== j.id));
+      alert("Jawaban responden berhasil dihapus.");
+    } catch (error) {
+      console.error("Error deleting jawaban:", error);
+      alert("Gagal menghapus jawaban responden.");
+    }
+  };
 
   const handleExport = () => {
     if (filtered.length === 0) return alert("Tidak ada data untuk diekspor.");
@@ -544,12 +565,13 @@ export default function AdminSurveyHasilPage() {
                 <th className="p-3 text-center">Skor</th>
                 <th className="p-3 text-center">Persentase</th>
                 <th className="p-3">Waktu Isi</th>
+                <th className="p-3 w-16 text-center">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-gray-500 italic">
+                  <td colSpan={9} className="p-8 text-center text-gray-500 italic">
                     Belum ada responden.
                   </td>
                 </tr>
@@ -571,6 +593,15 @@ export default function AdminSurveyHasilPage() {
                       <td className="p-3 text-center font-medium text-[#581c87]">{j.persentase}%</td>
                       <td className="p-3 text-xs">
                         {waktu ? format(waktu, "d MMM yyyy HH:mm", { locale: localeId }) : "-"}
+                      </td>
+                      <td className="p-3 text-center">
+                        <button
+                          onClick={() => handleDeleteJawaban(j)}
+                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition"
+                          title="Hapus jawaban responden"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </td>
                     </tr>
                   );

@@ -24,6 +24,8 @@ import PengumumanDetailModal from "../components/dashboard/PengumumanDetailModal
 import PembayaranView from "../components/dashboard/PembayaranView";
 import EditProfileModal from "../components/dashboard/EditProfileModal"; // Import EditProfileModal
 import OvertimeView from "../components/dashboard/OvertimeView";
+import IdCardModal from "../components/dashboard/IdCardModal";
+import { IdCardData } from "../components/IdCard";
 
 export default function UserHome() {
   const router = useRouter();
@@ -38,16 +40,20 @@ export default function UserHome() {
   const [unpaidTagihan, setUnpaidTagihan] = useState<any[]>([]);
   const [selectedPengumuman, setSelectedPengumuman] = useState<any>(null);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [isIdCardModalOpen, setIsIdCardModalOpen] = useState(false);
   const [showJadwalReminder, setShowJadwalReminder] = useState(false);
 
-  const fetchUserData = useCallback(async (currentUser: FirebaseUser) => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const fetchUserData = useCallback(async (currentUser: FirebaseUser): Promise<any> => {
     const collectionsToQuery = ["guru", "siswa", "caregivers"];
     for (const collectionName of collectionsToQuery) {
       const q = query(collection(db, collectionName), where("email", "==", currentUser.email));
       const snapshot = await getDocs(q);
       if (!snapshot.empty) {
-        const docData = snapshot.docs[0].data();
-        setUserData({ id: snapshot.docs[0].id, ...docData });
+        const docSnap = snapshot.docs[0];
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const docData: any = { id: docSnap.id, ...docSnap.data() };
+        setUserData(docData);
         return docData; // Return data to be used immediately
       }
     }
@@ -422,6 +428,16 @@ export default function UserHome() {
                     <p className="text-xs text-gray-500">Untuk presensi atau identifikasi</p>
                   </div>
                 </button>
+
+                <button onClick={() => setIsIdCardModalOpen(true)} className="w-full flex items-center gap-3 p-4 hover:bg-gray-50 border-b border-gray-100 transition text-left">
+                  <div className="bg-purple-100 p-2 rounded-lg text-purple-600">
+                    <CreditCard className="w-5 h-5" />
+                  </div>
+                  <div className="flex-1">
+                    <h3 className="font-medium text-gray-800">ID Card</h3>
+                    <p className="text-xs text-gray-500">Lihat & unduh kartu identitas (PNG)</p>
+                  </div>
+                </button>
                 
                 {["Admin", "Kepala Sekolah", "Direktur", "Yayasan", "Guru", "Asisten Guru", "Caregiver"].includes(userData?.role) && (
                   <button onClick={() => setActiveTab("overtime")} className="w-full flex items-center gap-3 p-4 hover:bg-gray-50 border-b border-gray-100 transition text-left">
@@ -502,6 +518,23 @@ export default function UserHome() {
 
         {selectedPengumuman && (
           <PengumumanDetailModal data={selectedPengumuman} onClose={() => setSelectedPengumuman(null)} />
+        )}
+
+        {isIdCardModalOpen && (
+          <IdCardModal
+            data={{
+              jenis: userData?.role === "Siswa" ? "Siswa" : "Guru",
+              nama: userData?.nama || userData?.email || "-",
+              foto: userData?.role === "Siswa" ? userData?.foto : userData?.fotoUrl,
+              jabatan: userData?.jabatan || userData?.role || "",
+              niy: userData?.niy || "",
+              nisn: userData?.nisn || "",
+              kelas: userData?.kelas || "",
+              cabang: userData?.cabang || "",
+              qrValue: userData?.id || user?.uid || "no-id",
+            } as IdCardData}
+            onClose={() => setIsIdCardModalOpen(false)}
+          />
         )}
 
         {isQrModalOpen && (
