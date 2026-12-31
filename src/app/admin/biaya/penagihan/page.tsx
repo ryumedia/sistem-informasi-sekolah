@@ -1,8 +1,10 @@
 ﻿"use client";
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useUser } from '@/contexts/UserContext';
+import { readPenagihanFilter, writePenagihanFilter } from '@/lib/penagihanFilter';
 import { db, auth } from "@/lib/firebase";
-import { DEFAULT_PAGE_SIZE, MASTER_MAX } from '@/lib/firestoreQuery';
+import { MASTER_MAX } from '@/lib/firestoreQuery';
 import {
   collection,
   query,
@@ -12,7 +14,6 @@ import {
   doc,
   where,
   writeBatch,
-  onSnapshot,
 } from "firebase/firestore";
 import { onAuthStateChanged } from 'firebase/auth';
 import type { User } from 'firebase/auth';
@@ -105,9 +106,12 @@ const toDate = (value: DateLike): Date | null => {
 };
 
 export default function PenagihanPage() {
+  // Data user (role & cabang) sudah dimuat admin layout & di-cache di localStorage.
+  // Dibaca dari konteks agar halaman ini tidak perlu query `guru` lagi (hemat 1 round-trip).
+  const { userData } = useUser();
+
   // --- STATE MANAGEMENT ---
   const [siswaList, setSiswaList] = useState<Siswa[]>([]);
-  const [tagihanRealtime, setTagihanRealtime] = useState<Tagihan[]>([]);
   // Tagihan untuk periode (bulan+tahun) terpilih, diambil penuh tanpa batas 500 dokumen
   const [tagihanPeriodeList, setTagihanPeriodeList] = useState<Tagihan[]>([]);
   const [cabangList, setCabangList] = useState<Cabang[]>([]);
@@ -138,29 +142,16 @@ export default function PenagihanPage() {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [sendingTagihanId, setSendingTagihanId] = useState<string | null>(null);
 
-  // Gabungkan hasil query per periode (sumber utama status & total) dengan data
-  // realtime (untuk status notifikasi terbaru). Dokumen realtime yang periode-nya
-  // sudah tercakup di tagihanPeriodeList tidak ikut diduplikasi.
-  const tagihanGabungan = useMemo(() => {
-    const hasil = new Map<string, Tagihan>();
-    tagihanPeriodeList.forEach(t => hasil.set(t.id, t));
-    tagihanRealtime.forEach(t => {
-      if (!hasil.has(t.id) && t.bulan === filterBulan && t.tahun === filterTahun) {
-        hasil.set(t.id, t);
-      }
-    });
-    return Array.from(hasil.values());
-  }, [tagihanPeriodeList, tagihanRealtime, filterBulan, filterTahun]);
-
-  // Tagihan pada periode (bulan/tahun) terpilih, mengikuti filter "Hanya SPP"
-  // Sumber data: query per periode (utama) + listener realtime (notifikasi).
+  // Tagihan pada periode (bulan/tahun) terpilih, mengikuti filter "Hanya SPP".
+  // Sumber data: satu query per periode (cukup; tidak perlu listener realtime
+  // seluruh koleksi yang boros dan membuat loading lambat).
   const tagihanPeriode = useMemo(() => {
-    return tagihanGabungan.filter(t => {
+    return tagihanPeriodeList.filter(t => {
       if (t.bulan !== filterBulan || t.tahun !== filterTahun) return false;
       if (hanyaSPP && !isTagihanSPP(t)) return false;
       return true;
     });
-  }, [tagihanGabungan, filterBulan, filterTahun, hanyaSPP]);
+  }, [tagihanPeriodeList, filterBulan, filterTahun, hanyaSPP]);
 
   // Peta siswaId -> daftar SEMUA tagihan siswa pada periode terpilih.
   // Satu periode bisa berisi beberapa tagihan (mis. SPP + Kegiatan + Uang Gedung),
@@ -251,24 +242,78 @@ export default function PenagihanPage() {
 
   // --- DATA FETCHING & AUTH ---
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
       setCurrentUser(user);
-      if (user?.email) {
-        try {
-          const q = query(collection(db, "guru"), where("email", "==", user.email));
-          const snap = await getDocs(q);
-          if (!snap.empty) {
-            const userData = snap.docs[0].data();
-            setUserRole(userData.role);
-            if (userData.cabang) setUserCabangNama(userData.cabang);
-          }
-        } catch (error) {
-          console.error("Error fetching user role:", error);
-        }
-      }
     });
     return () => unsubscribe();
   }, []);
+
+  // Role & cabang user dibaca dari UserContext (sudah di-cache admin layout di
+  // localStorage) agar halaman ini tidak perlu query `guru` lagi saat dibuka.
+  useEffect(() => {
+    if (userData?.role) setUserRole(userData.role);
+    if (userData?.cabang) setUserCabangNama(userData.cabang);
+  }, [userData]);
+
+  // Pulihkan filter tersimpan (mis. saat kembali dari halaman detail tagihan
+  // siswa) agar cabang/kelas/tahun/bulan/status/pencarian dan halaman aktif
+  // tidak hilang. Hanya dilakukan sekali setelah email user diketahui.
+  const restoredRef = useRef(false);
+  const restoringRef = useRef(true);
+  useEffect(() => {
+    if (!currentUser) return; // tunggu auth siap (email belum ada)
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const saved = readPenagihanFilter(currentUser.email);
+    if (saved) {
+      if (typeof saved.filterTahun === 'string' && saved.filterTahun) setFilterTahun(saved.filterTahun);
+      if (typeof saved.filterBulan === 'string' && saved.filterBulan) setFilterBulan(saved.filterBulan);
+      if (typeof saved.searchTerm === 'string') setSearchTerm(saved.searchTerm);
+      if (saved.statusFilter === 'all' || saved.statusFilter === 'paid' || saved.statusFilter === 'unpaid') {
+        setStatusFilter(saved.statusFilter);
+      }
+      if (typeof saved.filterCabang === 'string') setFilterCabang(saved.filterCabang);
+      if (typeof saved.filterKelas === 'string') setFilterKelas(saved.filterKelas);
+      if (typeof saved.hanyaSPP === 'boolean') setHanyaSPP(saved.hanyaSPP);
+      if (typeof saved.currentPage === 'number' && saved.currentPage > 0) setCurrentPage(saved.currentPage);
+    }
+    // Buka kunci penulisan setelah satu tick agar nilai state hasil restore
+    // sudah ter-commit sebelum penyimpanan otomatis berjalan.
+    const t = window.setTimeout(() => { restoringRef.current = false; }, 0);
+    return () => window.clearTimeout(t);
+  }, [currentUser]);
+
+  // Simpan filter setiap kali berubah supaya tetap ada saat user pindah ke
+  // halaman detail tagihan siswa lalu kembali ke sini.
+  useEffect(() => {
+    if (!currentUser || restoringRef.current) return;
+    writePenagihanFilter(currentUser.email, {
+      filterTahun,
+      filterBulan,
+      searchTerm,
+      statusFilter,
+      filterCabang,
+      filterKelas,
+      hanyaSPP,
+      currentPage,
+    });
+  }, [currentUser, filterTahun, filterBulan, searchTerm, statusFilter, filterCabang, filterKelas, hanyaSPP, currentPage]);
+
+  // Paksa simpan segera saat link ke detail diklik, agar filter/pencarian tidak
+  // hilang walau user langsung bolak-balik tanpa menunggu state ter-commit.
+  const persistFilterNow = () => {
+    if (!currentUser) return;
+    writePenagihanFilter(currentUser.email, {
+      filterTahun,
+      filterBulan,
+      searchTerm,
+      statusFilter,
+      filterCabang,
+      filterKelas,
+      hanyaSPP,
+      currentPage,
+    });
+  };
 
   // Kunci filter cabang sesuai cabang Kepala Sekolah (butuh cabangList untuk resolve ID)
   useEffect(() => {
@@ -278,8 +323,15 @@ export default function PenagihanPage() {
     }
   }, [userRole, userCabangNama, cabangList]);
 
+  // Fetch data master (cabang, kelas, siswa, jenis biaya) SEKALI saja ketika
+  // user sudah login. Dulu keempat query ini berada di dalam `Promise.all`
+  // yang menunggu SEMUA selesai sehingga tabel baru tampil setelah semua data
+  // (termasuk siswa yang paling banyak) selesai diunduh. Sekarang digabung
+  // dalam satu `Promise.all` yang sama (tanpa ditangguhkan oleh data lain),
+  // dan tagihan periode diambil paralel terpisah di bawah.
   useEffect(() => {
     if (!currentUser) return;
+    let cancelled = false;
 
     const fetchData = async () => {
       setLoading(true);
@@ -288,10 +340,10 @@ export default function PenagihanPage() {
           getDocs(query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX))),
           getDocs(query(collection(db, "kelas"), orderBy("namaKelas", "asc"), limit(MASTER_MAX))),
           getDocs(query(collection(db, "siswa"), where("status", "==", "Aktif"), orderBy("nama", "asc"), limit(MASTER_MAX))),
-          // Tagihan diambil via listener real-time di bawah agar kolom "Terkirim" ikut ter-update
           getDocs(query(collection(db, "jenis_biaya"), orderBy("nama", "asc"), limit(MASTER_MAX))),
         ]);
 
+        if (cancelled) return;
         const cabangData = cabangSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Cabang));
         const kelasData = kelasSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Kelas));
         const siswaData = siswaSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Siswa));
@@ -304,47 +356,20 @@ export default function PenagihanPage() {
 
       } catch (error) {
         console.error("Error fetching data: ", error);
-        alert("Gagal memuat data. Silakan coba lagi.");
+        if (!cancelled) alert("Gagal memuat data. Silakan coba lagi.");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
     fetchData();
-  }, [currentUser]);
-
-  // Listener real-time tagihan_siswa:
-  // - status pembayaran ter-update otomatis
-  // - kolom "Terkirim" ter-update tepat setelah notifikasi penagihan dikirim
-  // Query dibatasi 2 tahun terakhir. Listener ini dipakai HANYA untuk kolom
-  // "Terkirim"; data status & total tagihan diambil terpisah per periode
-  // (lihat useEffect di bawah) supaya tidak dipotong batas dokumen.
-  const TAGIHAN_WINDOW_YEARS = 2;
-  useEffect(() => {
-    if (!currentUser) return;
-    const tahunMin = (currentYear - TAGIHAN_WINDOW_YEARS).toString();
-    const unsubscribe = onSnapshot(
-      query(
-        collection(db, "tagihan_siswa"),
-        where("tahun", ">=", tahunMin),
-        orderBy("tahun", "desc"),
-        limit(DEFAULT_PAGE_SIZE)
-      ),
-      (snapshot) => {
-        setTagihanRealtime(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Tagihan)));
-      },
-      (error) => {
-        console.error("Error listening to tagihan_siswa:", error);
-      }
-    );
-    return () => unsubscribe();
+    return () => { cancelled = true; };
   }, [currentUser]);
 
   // Data tagihan TEPAT untuk periode terpilih (bulan + tahun).
-  // Listener realtime di atas memakai `limit(DEFAULT_PAGE_SIZE)` dan hanya
-  // mengambil 2 tahun terakhir, sehingga bisa terpotong dan membuat tagihan
-  // siswa hilang dari total. Query di bawah difilter per periode sehingga
-  // jumlah dokumennya kecil dan tidak terkena batas itu.
+  // Query ini kecil karena difilter 2 field, dan tidak lagi memakai listener
+  // realtime seluruh koleksi (yang dulu mengunduh sampai 500 dokumen tiap
+  // halaman dibuka dan menjadi penyebab utama loading lama).
   useEffect(() => {
     if (!currentUser) return;
 
@@ -372,16 +397,29 @@ export default function PenagihanPage() {
   }, [currentUser, filterBulan, filterTahun]);
 
   // --- FILTERING LOGIC ---
+  // Catatan: filter kelas TIDAK lagi di-reset otomatis saat filterCabang / data
+  // master berubah. Dulu `setFilterKelas("")` dipanggil di sini, sehingga saat
+  // halaman di-mount ulang (kembali dari detail tagihan siswa) filter kelas yang
+  // sudah dipulihkan dari penyimpanan langsung terhapus. Reset sekarang hanya
+  // dilakukan lewat handler onChange Filter Cabang (lihat JSX) dan saat filter
+  // kelas tersimpan sudah tidak valid untuk cabang terpilih (di bawah).
   useEffect(() => {
+    // Selama data master (`kelasList`/`cabangList`) belum selesai dimuat, jangan
+    // menyimpulkan bahwa filter kelas tersimpan tidak valid -> biarkan dulu.
+    if (kelasList.length === 0 || (filterCabang && cabangList.length === 0)) {
+      return;
+    }
     // Update kelas options when cabang filter changes
     if (filterCabang) {
       const selectedCabang = cabangList.find(c => c.id === filterCabang);
-      setKelasOptions(kelasList.filter(k => k.cabang === selectedCabang?.nama));
+      const options = kelasList.filter(k => k.cabang === selectedCabang?.nama);
+      setKelasOptions(options);
+      // Pastikan filter kelas bukan milik cabang lain / sudah tidak ada.
+      setFilterKelas(prev => (prev && !options.some(k => k.id === prev) ? "" : prev));
     } else {
       setKelasOptions(kelasList);
+      setFilterKelas(prev => (prev && !kelasList.some(k => k.id === prev) ? "" : prev));
     }
-    // Reset kelas filter if it's not in the new options
-    setFilterKelas("");
   }, [filterCabang, cabangList, kelasList]);
 
   useEffect(() => {
@@ -430,10 +468,19 @@ export default function PenagihanPage() {
     setFilteredSiswaList(filtered);
   }, [filterCabang, filterKelas, tagihanBySiswa, searchTerm, statusFilter, siswaList, cabangList, kelasList]);
 
-  // Reset ke halaman 1 saat filter/data berubah
+  // Reset ke halaman 1 saat filter berubah.
+  // Data yang baru selesai dimuat (`siswaList`) TIDAK ikut mem-reset halaman,
+  // karena saat kembali dari detail tagihan halaman tersimpan mungkin sudah
+  // dipulihkan sebelum data siswa selesai diunduh. `tagihanBySiswa` juga tidak
+  // di-reset karena pemuatan tagihan periode mengubahnya di latar belakang.
+  const skipFilterPageResetRef = useRef(true);
   useEffect(() => {
+    if (skipFilterPageResetRef.current) {
+      skipFilterPageResetRef.current = false;
+      return;
+    }
     setCurrentPage(1);
-  }, [filterCabang, filterKelas, filterTahun, filterBulan, searchTerm, statusFilter, hanyaSPP, siswaList]);
+  }, [filterCabang, filterKelas, filterTahun, filterBulan, searchTerm, statusFilter, hanyaSPP]);
 
   // Pagination Logic
   const indexOfLastItem = currentPage * itemsPerPage;
@@ -472,7 +519,11 @@ export default function PenagihanPage() {
           <label className="block text-sm font-medium text-gray-700 mb-1">Filter Cabang</label>
           <select
             value={filterCabang}
-            onChange={(e) => setFilterCabang(e.target.value)}
+            onChange={(e) => {
+              setFilterCabang(e.target.value);
+              // Ganti cabang secara manual -> kelas dari cabang lama tidak berlaku
+              setFilterKelas("");
+            }}
             disabled={userRole === "Kepala Sekolah"}
             className={`w-full max-w-xs border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none text-sm ${userRole === "Kepala Sekolah" ? "bg-gray-100 cursor-not-allowed" : ""}`}
           >
@@ -589,7 +640,7 @@ export default function PenagihanPage() {
                       </span>
                     </td>
                     <td className="p-4 flex justify-center gap-2">
-                      <Link href={`/admin/biaya/penagihan/${siswa.id}`} className="p-2 text-gray-500 hover:bg-gray-100 rounded-lg transition" title="Lihat Detail Tagihan">
+                      <Link href={`/admin/biaya/penagihan/${siswa.id}`} onClick={persistFilterNow} className="p-2 text-gray-500 hover:bg-gray-100 rounded-lg transition" title="Lihat Detail Tagihan">
                         <Eye className="w-4 h-4" />
                       </Link>
                       {siswa.statusPembayaran !== 'Lunas' && (

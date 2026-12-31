@@ -13,10 +13,10 @@ import {
   getCountFromServer,
   getAggregateFromServer,
   limit,
-  sum,
-  average
+  average,
+  Timestamp,
 } from 'firebase/firestore';
-import { Building, Users, UserSquare, Star, ArrowDown, ArrowUp, Scale, Loader2, PieChart, BarChart3, Wallet } from 'lucide-react';
+import { Building, Users, UserSquare, Star, ArrowDown, ArrowUp, Scale, Loader2, PieChart, BarChart3, Wallet, Target, TrendingUp } from 'lucide-react';
 import { isGuruRole } from '@/lib/roles';
 import { MASTER_MAX } from '@/lib/firestoreQuery';
 
@@ -35,6 +35,15 @@ interface KelasStatItem {
   laki: number;
   perempuan: number;
   jumlah: number;
+}
+
+interface TargetKeuangan {
+  id: string;
+  cabang: string;
+  tahun: string;
+  targetCapaian: number;
+  /** Persentase target surplus (0-100), mis. 20 berarti 20%. */
+  targetSurplus: number;
 }
 
 export default function AdminDashboard() {
@@ -60,6 +69,14 @@ export default function AdminDashboard() {
     pengeluaran: 0,
     saldo: 0,
   });
+
+  // Filter tahun untuk rekap keuangan (default: tahun ini)
+  const currentYear = new Date().getFullYear();
+  const tahunFilterOptions = [currentYear - 1, currentYear, currentYear + 1];
+  const [tahunKeuangan, setTahunKeuangan] = useState<string>(currentYear.toString());
+
+  // Target keuangan (dari halaman Pengaturan Keuangan -> tab Target Keuangan)
+  const [targetKeuanganList, setTargetKeuanganList] = useState<TargetKeuangan[]>([]);
 
   // Ref untuk update incremental (tiap query mengisi field-nya sendiri saja)
   const statsRef = useRef({ kelas: 0, siswa: 0, guru: 0, performance: 0 });
@@ -138,16 +155,40 @@ export default function AdminDashboard() {
 
     const fetchKeuanganStats = async () => {
       try {
-        const qPemasukan = query(collection(db, "arus_kas"), ...(selectedCabang ? [where("cabang", "==", selectedCabang)] : []), where("jenis", "==", "Masuk"));
-        const qPengeluaran = query(collection(db, "arus_kas"), ...(selectedCabang ? [where("cabang", "==", selectedCabang)] : []), where("jenis", "==", "Keluar"));
+        // Rentang tahun terpilih: [1 Jan 00:00, 1 Jan tahun berikutnya 00:00)
+        const tahun = parseInt(tahunKeuangan, 10) || new Date().getFullYear();
+        const startOfYear = Timestamp.fromDate(new Date(tahun, 0, 1, 0, 0, 0, 0));
+        const startOfNextYear = Timestamp.fromDate(new Date(tahun + 1, 0, 1, 0, 0, 0, 0));
 
-        const [pemasukanAgg, pengeluaranAgg] = await Promise.all([
-          getAggregateFromServer(qPemasukan, { total: sum("nominal") }).catch(() => ({ data: () => ({ total: 0 }) })),
-          getAggregateFromServer(qPengeluaran, { total: sum("nominal") }).catch(() => ({ data: () => ({ total: 0 }) })),
-        ]);
+        // Composite index yang TERSEDIA di project untuk arus_kas hanya
+        // `cabang ASC + tanggal DESC`, `jenis ASC + nominal ASC`, dan `tanggal DESC`.
+        // Query dengan urutan `tanggal ASC` (rentang >= / <) atau kombinasi
+        // `jenis + tanggal` akan ditolak Firestore (failed-precondition) — dan
+        // error yang di-catch membuat total tampil 0, padahal datanya ada.
+        //
+        // Solusi: pakai urutan DESC yang index-nya sudah ada, kemudikan balikkan
+        // batas rentangnya (tanggal < nextYear dan > startOfYear tetap valid
+        // untuk orderBy DESC), lalu pisahkan jenis & jumlahkan di sisi klien.
+        const snap = await getDocs(
+          query(
+            collection(db, "arus_kas"),
+            ...(selectedCabang ? [where("cabang", "==", selectedCabang)] : []),
+            where("tanggal", "<", startOfNextYear),
+            where("tanggal", ">", startOfYear),
+            orderBy("tanggal", "desc"),
+            limit(MASTER_MAX)
+          )
+        );
 
-        const pemasukan = pemasukanAgg.data().total || 0;
-        const pengeluaran = pengeluaranAgg.data().total || 0;
+        let pemasukan = 0;
+        let pengeluaran = 0;
+        snap.docs.forEach((d) => {
+          const data = d.data() as { jenis?: string; nominal?: number };
+          const nominal = Number(data.nominal) || 0;
+          if (data.jenis === "Masuk") pemasukan += nominal;
+          else if (data.jenis === "Keluar") pengeluaran += nominal;
+        });
+
         setKeuangan({ pemasukan, pengeluaran, saldo: pemasukan - pengeluaran });
       } catch (err) {
         console.error("Error fetching keuangan stats:", err);
@@ -208,7 +249,47 @@ export default function AdminDashboard() {
       }
     };
     run();
-  }, [activeTab, selectedCabang, isAuthDataLoaded, userRole]);
+  }, [activeTab, selectedCabang, isAuthDataLoaded, userRole, tahunKeuangan]);
+
+  // Ambil target keuangan (sekali per sesi/kunjungan, datanya kecil)
+  useEffect(() => {
+    if (!isAuthDataLoaded) return;
+    let cancelled = false;
+    const fetchTarget = async () => {
+      try {
+        const snap = await getDocs(
+          query(collection(db, "target_keuangan"), limit(MASTER_MAX))
+        );
+        if (cancelled) return;
+        setTargetKeuanganList(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TargetKeuangan, "id">) }))
+        );
+      } catch (err) {
+        console.error("Error fetching target keuangan:", err);
+      }
+    };
+    fetchTarget();
+    return () => { cancelled = true; };
+  }, [isAuthDataLoaded]);
+
+  // Target untuk cabang + tahun yang sedang difilter:
+  // - cabang dipilih -> target cabang tsb
+  // - semua cabang -> total target seluruh cabang
+  const targetAktif = useMemo(() => {
+    const tersaring = targetKeuanganList.filter((t) => {
+      const cocokTahun = String(t.tahun) === String(tahunKeuangan);
+      const cocokCabang = selectedCabang ? t.cabang === selectedCabang : true;
+      return cocokTahun && cocokCabang;
+    });
+    const capaian = tersaring.reduce((sum, t) => sum + (Number(t.targetCapaian) || 0), 0);
+    const surplusNominal = tersaring.reduce(
+      (sum, t) =>
+        sum +
+        Math.round(((Number(t.targetCapaian) || 0) * (Number(t.targetSurplus) || 0)) / 100),
+      0
+    );
+    return { jumlah: tersaring.length, capaian, surplusNominal };
+  }, [targetKeuanganList, selectedCabang, tahunKeuangan]);
 
   const kelasTotals = useMemo(() => {
     return kelasStatsList.reduce(
@@ -270,11 +351,44 @@ export default function AdminDashboard() {
 
           {activeTab === 'keuangan' && (
             <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-              <h2 className="text-lg font-bold text-gray-800 mb-4">Rekap Keuangan {selectedCabang && `(${selectedCabang})`}</h2>
+              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-4">
+                <h2 className="text-lg font-bold text-gray-800">Rekap Keuangan {selectedCabang && `(${selectedCabang})`}</h2>
+                <div>
+                  <label htmlFor="tahun-keuangan" className="text-xs font-medium text-gray-500 mr-2">Filter Tahun:</label>
+                  <select
+                    id="tahun-keuangan"
+                    value={tahunKeuangan}
+                    onChange={(e) => setTahunKeuangan(e.target.value)}
+                    className="border rounded-lg p-2 text-sm bg-white outline-none focus:ring-2 focus:ring-[#581c87]"
+                  >
+                    {tahunFilterOptions.map((y) => (
+                      <option key={y} value={y}>{y}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-center">
                 <KeuanganCard icon={<ArrowDown />} title="Total Pemasukan" value={formatCurrency(keuangan.pemasukan)} color="text-green-600" bgColor="bg-green-50" />
                 <KeuanganCard icon={<ArrowUp />} title="Total Pengeluaran" value={formatCurrency(keuangan.pengeluaran)} color="text-red-600" bgColor="bg-red-50" />
                 <KeuanganCard icon={<Scale />} title="Saldo Akhir" value={formatCurrency(keuangan.saldo)} color="text-blue-600" bgColor="bg-blue-50" />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-center mt-4">
+                <KeuanganCard
+                  icon={<Target />}
+                  title={`Target Capaian ${tahunKeuangan}`}
+                  value={formatCurrency(targetAktif.capaian)}
+                  color="text-purple-600"
+                  bgColor="bg-purple-50"
+                  subtitle={targetAktif.jumlah > 0 ? `${targetAktif.jumlah} data target` : "Belum ada target"}
+                />
+                <KeuanganCard
+                  icon={<TrendingUp />}
+                  title={`Target Surplus ${tahunKeuangan}`}
+                  value={formatCurrency(targetAktif.surplusNominal)}
+                  color="text-amber-600"
+                  bgColor="bg-amber-50"
+                  subtitle={targetAktif.capaian > 0 ? `${Math.round((targetAktif.surplusNominal / targetAktif.capaian) * 100)}% dari target capaian` : "Belum ada target"}
+                />
               </div>
             </div>
           )}
@@ -350,13 +464,14 @@ const StatCard = ({ icon, title, value, color, suffix }: { icon: React.ReactNode
   );
 };
 
-const KeuanganCard = ({ icon, title, value, color, bgColor }: { icon: React.ReactNode, title: string, value: string, color: string, bgColor: string }) => (
+const KeuanganCard = ({ icon, title, value, color, bgColor, subtitle }: { icon: React.ReactNode, title: string, value: string, color: string, bgColor: string, subtitle?: string }) => (
   <div className={`p-4 rounded-lg ${bgColor}`}>
     <div className={`w-10 h-10 mx-auto rounded-full flex items-center justify-center mb-2 ${color} bg-white`}>
       {icon}
     </div>
     <p className="text-xs text-gray-500">{title}</p>
     <p className={`text-lg font-bold ${color}`}>{value}</p>
+    {subtitle && <p className="text-xs text-gray-500 mt-1">{subtitle}</p>}
   </div>
 );
 

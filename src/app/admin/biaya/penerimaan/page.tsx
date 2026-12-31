@@ -7,13 +7,12 @@ import {
   query,
   orderBy,
   limit,
-  addDoc,
   getDocs,
   onSnapshot,
   doc,
-  updateDoc,
   where,
   Timestamp,
+  writeBatch,
 } from "firebase/firestore";
 import { onAuthStateChanged } from 'firebase/auth';
 import { Loader2, PlusCircle, X, RefreshCw, Download } from 'lucide-react';
@@ -47,6 +46,8 @@ interface Tagihan {
   jenisBiaya: string;
   bulan: string;
   tahun: string;
+  nominal?: number;
+  dibayar?: number;
 }
 
 interface Cabang {
@@ -60,6 +61,17 @@ interface LaporanPenerimaan extends Pembayaran {
   kelasSiswa: string;
   jenisBiaya: string;
   jenisBiayaList: string[];
+  /** Rincian tiap tagihan (untuk memperinci pembayaran ke arus kas per tagihan). */
+  tagihanList: TagihanRinci[];
+}
+
+/** Satu tagihan di dalam sebuah pembayaran, lengkap untuk dijadikan baris arus kas. */
+interface TagihanRinci {
+  tagihanId: string;
+  /** Label singkat, mis. "SPP September 2026". */
+  label: string;
+  /** Nominal yang dialokasikan untuk tagihan ini (hasil pembagian jumlahBayar). */
+  nominal: number;
 }
 
 interface Nomenklatur {
@@ -80,7 +92,7 @@ export default function PenerimaanPage() {
   const [userCabangNama, setUserCabangNama] = useState<string>("");
   const [filterTanggalMulai, setFilterTanggalMulai] = useState<string>("");
   const [filterTanggalSelesai, setFilterTanggalSelesai] = useState<string>("");
-  const [filterStatus, setFilterStatus] = useState<string>("");
+  const [filterStatus, setFilterStatus] = useState<string>("sukses");
   const [filteredLaporanList, setFilteredLaporanList] = useState<LaporanPenerimaan[]>([]);
   const [totalPenerimaan, setTotalPenerimaan] = useState<number>(0);
 
@@ -91,13 +103,16 @@ export default function PenerimaanPage() {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedPenerimaan, setSelectedPenerimaan] = useState<LaporanPenerimaan | null>(null);
-  const [selectedNomenklatur, setSelectedNomenklatur] = useState<string>("");
+  /** Nomenklatur per tagihan: key = ID tagihan, value = nama nomenklatur. */
+  const [nomenklaturPerTagihan, setNomenklaturPerTagihan] = useState<Record<string, string>>({});
 
   // State sinkronisasi manual dengan Midtrans
   const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [syncingIds, setSyncingIds] = useState<Set<string>>(new Set());
   const pendingScrollRestoreRef = useRef(false);
   const [selectedCabangInModal, setSelectedCabangInModal] = useState<string>("");
+  /** Tanggal pemasukan yang akan dicatat ke arus kas (format yyyy-MM-dd). */
+  const [tanggalPemasukan, setTanggalPemasukan] = useState<string>("");
   const [nomenklaturPemasukanList, setNomenklaturPemasukanList] = useState<Nomenklatur[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -196,6 +211,42 @@ export default function PenerimaanPage() {
               })
               .filter((jb): jb is string => jb !== null);
 
+            // Bagi `jumlahBayar` ke tiap tagihan: alokasi berurutan, dibatasi oleh
+            // sisa tagihan (nominal - dibayar). Dipakai untuk memperinci pemasukan
+            // menjadi satu baris arus kas per tagihan.
+            const tagihanList: TagihanRinci[] = [];
+            let sisaDana = pembayaran.jumlahBayar || 0;
+            for (const tid of tagihanIds) {
+              const tagihan = tagihanMap.get(tid);
+              if (!tagihan) continue;
+              const sisaTagihan = Math.max(
+                (tagihan.nominal || 0) - (tagihan.dibayar || 0),
+                0
+              );
+              // Tagihan yang sudah lunas tapi masih tercantum: pakai nominnalnya
+              // (bisa terjadi pada data lama) agar tidak jadi 0.
+              const batas = sisaTagihan > 0 ? sisaTagihan : (tagihan.nominal || 0);
+              const nominal = Math.min(batas, sisaDana);
+              tagihanList.push({
+                tagihanId: tid,
+                label: `${tagihan.jenisBiaya} ${tagihan.bulan} ${tagihan.tahun}`.trim(),
+                nominal,
+              });
+              sisaDana -= nominal;
+            }
+            // Fallback: tidak ada tagihan ditemukan -> satu baris sebesar jumlahBayar.
+            if (tagihanList.length === 0) {
+              tagihanList.push({
+                tagihanId: tagihanIds[0] || '',
+                label: jenisBiayaList.join(', ') || 'Tagihan Dihapus',
+                nominal: pembayaran.jumlahBayar || 0,
+              });
+            } else if (sisaDana > 0) {
+              // Sisa dana yang belum teralokasi (mis. nominal tagihan lebih kecil)
+              // ditambahkan ke baris terakhir agar total tetap = jumlahBayar.
+              tagihanList[tagihanList.length - 1].nominal += sisaDana;
+            }
+
             const jenisBiaya = jenisBiayaList.length > 0
               ? jenisBiayaList[0] + (jenisBiayaList.length > 1 ? ` +${jenisBiayaList.length - 1} lainnya` : "")
               : "Tagihan Dihapus";
@@ -208,6 +259,7 @@ export default function PenerimaanPage() {
               kelasSiswa: siswa?.kelas || "N/A",
               jenisBiaya,
               jenisBiayaList,
+              tagihanList,
             };
           });
 
@@ -315,6 +367,10 @@ export default function PenerimaanPage() {
   const openModal = (penerimaan: LaporanPenerimaan) => {
     setSelectedPenerimaan(penerimaan);
     setSelectedCabangInModal(penerimaan.cabangSiswa); // Set default cabang di modal
+    // Default tanggal = tanggal pembayaran (format yyyy-MM-dd untuk <input type=date>)
+    setTanggalPemasukan(format(penerimaan.tanggalBayar.toDate(), 'yyyy-MM-dd'));
+    // Reset pilihan nomenklatur tiap tagihan untuk transaksi ini
+    setNomenklaturPerTagihan({});
     setIsModalOpen(true);
   };
 
@@ -322,38 +378,77 @@ export default function PenerimaanPage() {
     setIsModalOpen(false);
     setSelectedPenerimaan(null);
     setSelectedCabangInModal("");
-    setSelectedNomenklatur("");
+    setTanggalPemasukan("");
+    setNomenklaturPerTagihan({});
     setIsSubmitting(false);
   };
 
+  // Rincian tagihan yang dibayar pada transaksi terpilih.
+  // Jika data tagihan sudah tidak ada, sediakan satu baris fallback sebesar jumlahBayar.
+  const rincianTagihan = (penerimaan: LaporanPenerimaan): TagihanRinci[] => {
+    if (penerimaan.tagihanList && penerimaan.tagihanList.length > 0) {
+      return penerimaan.tagihanList;
+    }
+    return [
+      {
+        tagihanId: penerimaan.tagihanId || penerimaan.id,
+        label: penerimaan.jenisBiaya,
+        nominal: penerimaan.jumlahBayar,
+      },
+    ];
+  };
+
   const handleTambahPemasukan = async () => {
-    if (!selectedPenerimaan || !selectedNomenklatur) {
-      alert("Silakan pilih nomenklatur terlebih dahulu.");
+    if (!selectedPenerimaan) return;
+
+    const rincian = rincianTagihan(selectedPenerimaan);
+    // Setiap tagihan wajib punya nomenklatur sendiri.
+    const belumDipilih = rincian.filter(t => !(nomenklaturPerTagihan[t.tagihanId] || '').trim());
+    if (belumDipilih.length > 0) {
+      alert("Silakan pilih nomenklatur untuk setiap tagihan terlebih dahulu.");
       return;
     }
+
     setIsSubmitting(true);
     try {
       // Simpan posisi scroll agar tabel tidak meloncat setelah data diperbarui onSnapshot
       const scrollYBefore = typeof window !== "undefined" ? window.scrollY : 0;
       pendingScrollRestoreRef.current = true;
 
+      // Tanggal ke arus kas: memakai tanggal yang dipilih di modal (bila ada),
+      // fallback ke tanggal pembayaran. Ditulis sebagai Timestamp agar urutan
+      // arus kas (orderBy tanggal) konsisten dengan data arus kas lain.
+      const tanggalArusKas = tanggalPemasukan
+        ? Timestamp.fromDate(new Date(`${tanggalPemasukan}T00:00:00`))
+        : selectedPenerimaan.tanggalBayar;
+
+      // Satu baris arus kas untuk SETIAP tagihan yang dibayar.
+      // Semua ditulis dalam satu batch agar atomik dan hemat round-trip.
+      const batch = writeBatch(db);
       const arusKasCollection = collection(db, 'arus_kas');
-      await addDoc(arusKasCollection, {
-        tanggal: selectedPenerimaan.tanggalBayar,
-        jenis: 'Masuk',
-        nominal: selectedPenerimaan.jumlahBayar,
-        keterangan: `${selectedPenerimaan.jenisBiaya} ${selectedPenerimaan.namaSiswa}`, // Pastikan namaSiswa ada di LaporanPenerimaan
-        nomenklatur: selectedNomenklatur,
-        cabang: selectedCabangInModal,
-        refId: selectedPenerimaan.id, // Referensi ke dokumen pembayaran
-        dicatatOleh: 'Sistem (dari Laporan Penerimaan)',
+      rincian.forEach(tagihan => {
+        const nomenklatur = nomenklaturPerTagihan[tagihan.tagihanId];
+        const arusKasRef = doc(arusKasCollection);
+        batch.set(arusKasRef, {
+          tanggal: tanggalArusKas,
+          jenis: 'Masuk',
+          nominal: tagihan.nominal,
+          keterangan: `${tagihan.label} ${selectedPenerimaan.namaSiswa}`.trim(),
+          nomenklatur,
+          cabang: selectedCabangInModal,
+          refId: selectedPenerimaan.id, // Referensi ke dokumen pembayaran
+          tagihanId: tagihan.tagihanId || null, // Referensi ke tagihan siswa
+          dicatatOleh: 'Sistem (dari Laporan Penerimaan)',
+        });
       });
 
       // 1. Tandai bahwa pembayaran ini sudah masuk ke arus kas di database
       const pembayaranRef = doc(db, "pembayaran", selectedPenerimaan.id);
-      await updateDoc(pembayaranRef, {
-        sudahMasukArusKas: true
+      batch.update(pembayaranRef, {
+        sudahMasukArusKas: true,
       });
+
+      await batch.commit();
 
       // 2. Perbarui state lokal agar UI langsung berubah tanpa perlu refresh
       setFilteredLaporanList(prevList =>
@@ -374,7 +469,7 @@ export default function PenerimaanPage() {
         }
       });
 
-      alert('Pemasukan berhasil ditambahkan ke Arus Kas!');
+      alert(`Pemasukan berhasil ditambahkan ke Arus Kas (${rincian.length} baris).`);
 
     } catch (error) {
       pendingScrollRestoreRef.current = false;
@@ -660,62 +755,142 @@ export default function PenerimaanPage() {
       )}
 
       {/* Modal Tambah Pemasukan ke Arus Kas */}
-      {isModalOpen && selectedPenerimaan && (
+      {isModalOpen && selectedPenerimaan && (() => {
+        const rincian = rincianTagihan(selectedPenerimaan);
+        const semuaNomenklaturTerisi = rincian.every(
+          t => !!(nomenklaturPerTagihan[t.tagihanId] || '').trim()
+        );
+        const totalRincian = rincian.reduce((sum, t) => sum + t.nominal, 0);
+        return (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-lg">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col">
             <div className="p-4 border-b flex justify-between items-center">
               <h3 className="font-bold text-gray-800">Tambah Pemasukan ke Arus Kas</h3>
               <button onClick={closeModal} className="text-gray-400 hover:text-gray-600"><X className="w-5 h-5" /></button>
             </div>
-            <div className="p-6 space-y-4">
+            <div className="p-6 space-y-4 overflow-y-auto">
               {/* Detail Transaksi */}
               <div className="bg-gray-50 p-4 rounded-lg space-y-2 text-sm">
                 <div className="flex justify-between"><span>Tanggal:</span><span className="font-medium text-right">{format(selectedPenerimaan.tanggalBayar.toDate(), 'dd MMMM yyyy HH:mm')} WIB</span></div>
-                <div className="flex justify-between"><span>Nama Siswa:</span><span className="font-medium text-right">{selectedPenerimaan.namaSiswa}</span></div>                
-                <div className="flex justify-between"><span>Jenis Biaya:</span><span className="font-medium text-right">{selectedPenerimaan.jenisBiaya}</span></div>
+                <div className="flex justify-between"><span>Nama Siswa:</span><span className="font-medium text-right">{selectedPenerimaan.namaSiswa}</span></div>
                 <div className="flex justify-between text-base"><span>Nominal:</span><span className="font-bold text-green-600 text-right">{formatCurrency(selectedPenerimaan.jumlahBayar)}</span></div>
               </div>
 
-              {/* Pilihan Cabang & Nomenklatur */}
+              {/* Tanggal pemasukan ke arus kas (bisa diubah) */}
+              <div>
+                <label htmlFor="tanggal-pemasukan" className="block text-sm font-medium text-gray-700 mb-1">
+                  Tanggal Pemasukan (dicatat ke Arus Kas)
+                </label>
+                <div className="flex gap-2 items-center">
+                  <input
+                    id="tanggal-pemasukan"
+                    type="date"
+                    value={tanggalPemasukan}
+                    onChange={(e) => setTanggalPemasukan(e.target.value)}
+                    className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none text-sm bg-white"
+                  />
+                  {tanggalPemasukan !== format(selectedPenerimaan.tanggalBayar.toDate(), 'yyyy-MM-dd') && (
+                    <button
+                      type="button"
+                      onClick={() => setTanggalPemasukan(format(selectedPenerimaan.tanggalBayar.toDate(), 'yyyy-MM-dd'))}
+                      className="whitespace-nowrap text-xs px-3 py-2 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50"
+                      title="Kembalikan ke tanggal pembayaran"
+                    >
+                      Tanggal Bayar
+                    </button>
+                  )}
+                </div>
+                {tanggalPemasukan && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    Akan dicatat sebagai {format(new Date(`${tanggalPemasukan}T00:00:00`), 'dd MMMM yyyy')}
+                  </p>
+                )}
+              </div>
+
+              {/* Pilihan Cabang */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Cabang</label>
-                <select 
-                  value={selectedCabangInModal} 
-                  onChange={(e) => setSelectedCabangInModal(e.target.value)} 
+                <select
+                  value={selectedCabangInModal}
+                  onChange={(e) => setSelectedCabangInModal(e.target.value)}
                   className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none text-sm bg-white"
                 >
                   <option value="">Pilih Cabang</option>
                   {cabangList.map(c => <option key={c.id} value={c.nama}>{c.nama}</option>)}
                 </select>
               </div>
+
+              {/* Rincian tagihan: tiap tagihan memilih nomenklaturnya sendiri,
+                  dan akan menjadi 1 baris arus kas per tagihan. */}
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Nomenklatur Pemasukan</label>
-                <select 
-                  value={selectedNomenklatur} 
-                  onChange={(e) => setSelectedNomenklatur(e.target.value)} 
-                  className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none text-sm bg-white"
-                >
-                  <option value="">Pilih Nomenklatur</option>
-                  {nomenklaturPemasukanList.map(n => {
-                    return <option key={n.id} value={n.nama}>{n.nama}</option>;
-                  })}
-                </select>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-sm font-medium text-gray-700">
+                    Rincian Tagihan ({rincian.length})
+                  </label>
+                  <span className="text-xs text-gray-500">
+                    Akan membuat <span className="font-semibold text-[#581c87]">{rincian.length} baris</span> di Arus Kas
+                  </span>
+                </div>
+                <div className="space-y-3">
+                  {rincian.map((tagihan, idx) => (
+                    <div
+                      key={`${tagihan.tagihanId}-${idx}`}
+                      className="border border-gray-200 rounded-lg p-3 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2 text-sm">
+                        <div>
+                          <div className="font-medium text-gray-900">{tagihan.label}</div>
+                          <div className="text-xs text-gray-500">Tagihan #{idx + 1}</div>
+                        </div>
+                        <span className="font-semibold text-green-600 whitespace-nowrap">
+                          {formatCurrency(tagihan.nominal)}
+                        </span>
+                      </div>
+                      <select
+                        value={nomenklaturPerTagihan[tagihan.tagihanId] || ''}
+                        onChange={(e) =>
+                          setNomenklaturPerTagihan(prev => ({
+                            ...prev,
+                            [tagihan.tagihanId]: e.target.value,
+                          }))
+                        }
+                        className="w-full border rounded-lg p-2 focus:ring-2 focus:ring-[#581c87] outline-none text-sm bg-white"
+                      >
+                        <option value="">Pilih Nomenklatur</option>
+                        {nomenklaturPemasukanList.map(n => (
+                          <option key={n.id} value={n.nama}>{n.nama}</option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+                {totalRincian !== selectedPenerimaan.jumlahBayar && (
+                  <p className="text-xs text-amber-700 mt-2">
+                    Total rincian ({formatCurrency(totalRincian)}) berbeda dari nominal pembayaran ({formatCurrency(selectedPenerimaan.jumlahBayar)}).
+                  </p>
+                )}
               </div>
 
             </div>
             <div className="p-4 bg-gray-50 border-t rounded-b-xl">
-              <button 
-                onClick={handleTambahPemasukan} 
-                disabled={isSubmitting || !selectedNomenklatur} 
+              <button
+                onClick={handleTambahPemasukan}
+                disabled={isSubmitting || !semuaNomenklaturTerisi}
                 className="w-full bg-[#581c87] text-white py-3 rounded-lg hover:bg-[#45156b] transition font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <PlusCircle className="w-5 h-5" />}
-                {isSubmitting ? 'Menyimpan...' : 'Tambah Pemasukan'}
+                {isSubmitting ? 'Menyimpan...' : `Tambah Pemasukan (${rincian.length} Baris)`}
               </button>
+              {!semuaNomenklaturTerisi && (
+                <p className="text-xs text-gray-500 text-center mt-2">
+                  Pilih nomenklatur untuk setiap tagihan agar dapat disimpan.
+                </p>
+              )}
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

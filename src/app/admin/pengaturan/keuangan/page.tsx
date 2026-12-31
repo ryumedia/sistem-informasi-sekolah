@@ -48,7 +48,40 @@ interface Nomenklatur {
   namaItem?: string;
 }
 
-type TabKey = "nomenklatur" | "grup" | "kode";
+interface TargetKeuangan {
+  id: string;
+  cabang: string;
+  tahun: string;
+  targetCapaian: number;
+  /** Persentase target surplus (0-100), mis. 20 berarti 20%. */
+  targetSurplus: number;
+}
+
+interface Cabang {
+  id: string;
+  nama: string;
+}
+
+/** Bersihkan input angka menjadi number (buang titik, koma, dll.). */
+const bersihkanAngka = (value: string): number => {
+  const digits = value.replace(/[^\d]/g, "");
+  return digits ? parseInt(digits, 10) : 0;
+};
+
+/** Format angka dengan titik ribuan untuk tampilan input rupiah. */
+const formatRibuan = (value: number | string): string => {
+  const n = typeof value === "string" ? bersihkanAngka(value) : value;
+  if (!n) return "";
+  return n.toLocaleString("id-ID");
+};
+
+/** Format rupiah penuh, mis. "Rp 1.000.000". */
+const formatRupiah = (value: number): string => {
+  const n = Math.round(Number(value) || 0);
+  return `Rp ${n.toLocaleString("id-ID")}`;
+};
+
+type TabKey = "nomenklatur" | "grup" | "kode" | "target";
 
 const KATEGORI_LIST = ["Pemasukan", "Pengeluaran"];
 
@@ -58,16 +91,35 @@ export default function PengaturanKeuanganPage() {
   const [kodeList, setKodeList] = useState<KodeKeuangan[]>([]);
   const [grupList, setGrupList] = useState<GrupKeuangan[]>([]);
   const [nomenList, setNomenList] = useState<Nomenklatur[]>([]);
+  const [targetList, setTargetList] = useState<TargetKeuangan[]>([]);
+  const [cabangList, setCabangList] = useState<Cabang[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchAll = async () => {
     setLoading(true);
     try {
-      const [nomenSnap, grupSnap, kodeSnap] = await Promise.all([
+      const [nomenSnap, grupSnap, kodeSnap, targetSnap, cabangSnap] = await Promise.all([
         getDocs(query(collection(db, "nomenklatur_keuangan"), orderBy("nama", "asc"), limit(MASTER_MAX))),
         getDocs(query(collection(db, "grup_keuangan"), orderBy("kodeInduk", "asc"), limit(MASTER_MAX))),
         getDocs(query(collection(db, "kode_keuangan"), orderBy("kode", "asc"), limit(MASTER_MAX))),
+        getDocs(query(collection(db, "target_keuangan"), orderBy("tahun", "desc"), limit(MASTER_MAX))),
+        getDocs(query(collection(db, "cabang"), orderBy("nama", "asc"), limit(MASTER_MAX))),
       ]);
+
+      setCabangList(
+        cabangSnap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<Cabang, "id">) }))
+          .sort((a, b) => a.nama.localeCompare(b.nama))
+      );
+
+      setTargetList(
+        targetSnap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<TargetKeuangan, "id">) }))
+          .sort((a, b) => {
+            if (a.tahun !== b.tahun) return b.tahun.localeCompare(a.tahun);
+            return a.cabang.localeCompare(b.cabang);
+          })
+      );
 
       setNomenList(
         nomenSnap.docs
@@ -374,6 +426,126 @@ export default function PengaturanKeuanganPage() {
     }
   };
 
+  // === CRUD Target Keuangan ===
+  const thisYear = new Date().getFullYear();
+  // Tahun: tahun ini, 1 tahun kebelakang, 1 tahun kedepan
+  const targetTahunOptions = [thisYear - 1, thisYear, thisYear + 1];
+
+  const [isTargetModalOpen, setIsTargetModalOpen] = useState(false);
+  const [editTargetId, setEditTargetId] = useState<string | null>(null);
+  const [targetForm, setTargetForm] = useState({
+    cabang: "",
+    tahun: thisYear.toString(),
+    targetCapaianInput: "", // string terformat ribuan, mis. "1.000.000"
+    targetSurplus: "",
+  });
+
+  const openTambahTarget = () => {
+    setEditTargetId(null);
+    setTargetForm({
+      cabang: "",
+      tahun: thisYear.toString(),
+      targetCapaianInput: "",
+      targetSurplus: "",
+    });
+    setIsTargetModalOpen(true);
+  };
+
+  const closeTargetModal = () => {
+    setIsTargetModalOpen(false);
+    setEditTargetId(null);
+    setTargetForm({ cabang: "", tahun: thisYear.toString(), targetCapaianInput: "", targetSurplus: "" });
+  };
+
+  const handleEditTarget = (t: TargetKeuangan) => {
+    setEditTargetId(t.id);
+    setTargetForm({
+      cabang: t.cabang,
+      tahun: t.tahun,
+      targetCapaianInput: formatRibuan(t.targetCapaian),
+      targetSurplus: t.targetSurplus ? String(t.targetSurplus) : "",
+    });
+    setIsTargetModalOpen(true);
+  };
+
+  // Nilai numerik dari form target untuk preview perhitungan.
+  const targetCapaianValue = bersihkanAngka(targetForm.targetCapaianInput);
+  const targetSurplusValue = (() => {
+    const raw = targetForm.targetSurplus.replace(",", ".").trim();
+    const n = raw === "" ? NaN : Number(raw);
+    return Number.isFinite(n) ? n : 0;
+  })();
+  // Target surplus = target capaian x persentase surplus
+  const nominalTargetSurplus = Math.round((targetCapaianValue * targetSurplusValue) / 100);
+
+  const handleSubmitTarget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetForm.cabang || !targetForm.tahun) {
+      alert("Cabang dan Tahun wajib diisi.");
+      return;
+    }
+    if (targetCapaianValue <= 0) {
+      alert("Target Capaian harus lebih dari 0.");
+      return;
+    }
+    if (targetSurplusValue <= 0) {
+      alert("Target Surplus harus lebih dari 0.");
+      return;
+    }
+
+    // Unik per (cabang + tahun)
+    const duplikat = targetList.some(
+      (t) =>
+        t.id !== editTargetId &&
+        t.cabang === targetForm.cabang &&
+        t.tahun === targetForm.tahun
+    );
+    if (duplikat) {
+      alert(`Target untuk ${targetForm.cabang} tahun ${targetForm.tahun} sudah ada.`);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload = {
+        cabang: targetForm.cabang,
+        tahun: targetForm.tahun,
+        targetCapaian: targetCapaianValue,
+        targetSurplus: targetSurplusValue,
+        nominalTargetSurplus,
+      };
+
+      if (editTargetId) {
+        await updateDoc(doc(db, "target_keuangan", editTargetId), payload);
+        alert("Target berhasil diperbarui!");
+      } else {
+        await addDoc(collection(db, "target_keuangan"), {
+          ...payload,
+          createdAt: new Date(),
+        });
+        alert("Target berhasil ditambahkan!");
+      }
+      closeTargetModal();
+      fetchAll();
+    } catch (error) {
+      console.error("Error saving target:", error);
+      alert("Gagal menyimpan target.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteTarget = async (t: TargetKeuangan) => {
+    if (!confirm(`Yakin ingin menghapus target ${t.cabang} tahun ${t.tahun}?`)) return;
+    try {
+      await deleteDoc(doc(db, "target_keuangan", t.id));
+      fetchAll();
+    } catch (error) {
+      console.error("Error deleting target:", error);
+      alert("Gagal menghapus target.");
+    }
+  };
+
   // Label grup untuk ditampilkan di tabel nomenklatur
   const grupMap = useMemo(() => {
     const map: Record<string, GrupKeuangan> = {};
@@ -428,6 +600,14 @@ export default function PengaturanKeuanganPage() {
             <Plus className="w-4 h-4" /> Tambah Kode
           </button>
         )}
+        {activeTab === "target" && (
+          <button
+            onClick={openTambahTarget}
+            className="bg-[#581c87] text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-[#45156b] transition"
+          >
+            <Plus className="w-4 h-4" /> Tambah Target
+          </button>
+        )}
       </div>
 
       {/* Tabs */}
@@ -436,6 +616,7 @@ export default function PengaturanKeuanganPage() {
           { key: "nomenklatur", label: "Nomenklatur" },
           { key: "grup", label: "Grup Keuangan" },
           { key: "kode", label: "Kode Keuangan" },
+          { key: "target", label: "Target Keuangan" },
         ] as { key: TabKey; label: string }[]).map((t) => (
           <button
             key={t.key}
@@ -603,6 +784,60 @@ export default function PengaturanKeuanganPage() {
         </div>
       )}
 
+      {/* === TAB TARGET KEUANGAN === */}
+      {activeTab === "target" && (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+          <div className="p-4 border-b bg-gray-50">
+            <h2 className="font-semibold text-gray-700">Daftar Target Keuangan</h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm text-gray-600 min-w-[600px]">
+              <thead className="bg-gray-50 text-gray-900 font-semibold border-b">
+                <tr>
+                  <th className="p-4 w-16">No</th>
+                  <th className="p-4">Cabang</th>
+                  <th className="p-4">Tahun</th>
+                  <th className="p-4 text-right">Target Capaian</th>
+                  <th className="p-4 text-right">Target Surplus</th>
+                  <th className="p-4 w-32">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {loading ? (
+                  <tr><td colSpan={6} className="p-8 text-center">Memuat data...</td></tr>
+                ) : targetList.length === 0 ? (
+                  <tr><td colSpan={6} className="p-8 text-center">Belum ada data.</td></tr>
+                ) : (
+                  targetList.map((t, index) => {
+                    const nominalSurplus = Math.round(((Number(t.targetCapaian) || 0) * (Number(t.targetSurplus) || 0)) / 100);
+                    return (
+                      <tr key={t.id} className="hover:bg-gray-50">
+                        <td className="p-4 text-center">{index + 1}</td>
+                        <td className="p-4 font-medium text-gray-900">{t.cabang}</td>
+                        <td className="p-4">{t.tahun}</td>
+                        <td className="p-4 text-right font-medium text-gray-900">{formatRupiah(t.targetCapaian)}</td>
+                        <td className="p-4 text-right">
+                          <div className="font-medium text-gray-900">{formatRupiah(nominalSurplus)}</div>
+                          <div className="text-xs text-gray-500">{t.targetSurplus}%</div>
+                        </td>
+                        <td className="p-4 flex gap-2">
+                          <button onClick={() => handleEditTarget(t)} className="p-2 text-[#581c87] hover:bg-[#581c87]/10 rounded-lg transition">
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button onClick={() => handleDeleteTarget(t)} className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* === MODAL NOMENKLATUR === */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -750,6 +985,107 @@ export default function PengaturanKeuanganPage() {
                 <span className="font-semibold text-gray-900">
                   {normalizeKode(grupForm.kodeInduk) || "(kode)"}-{grupForm.kode || "(grup)"}
                 </span>
+              </div>
+              <button disabled={submitting} type="submit" className="w-full bg-[#581c87] text-white py-2 rounded-lg hover:bg-[#45156b] transition font-medium mt-2">
+                {submitting ? "Menyimpan..." : "Simpan Data"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* === MODAL TARGET KEUANGAN === */}
+      {isTargetModalOpen && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden">
+            <div className="p-4 border-b flex justify-between items-center bg-gray-50">
+              <h3 className="font-bold text-gray-800">{editTargetId ? "Edit Target Keuangan" : "Tambah Target Keuangan"}</h3>
+              <button onClick={closeTargetModal} className="text-gray-400 hover:text-gray-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitTarget} className="p-6 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Pilih Cabang</label>
+                  <select
+                    required
+                    className="w-full border rounded-lg p-2 bg-white focus:ring-2 focus:ring-[#581c87] outline-none text-gray-900"
+                    value={targetForm.cabang}
+                    onChange={(e) => setTargetForm({ ...targetForm, cabang: e.target.value })}
+                  >
+                    <option value="">Pilih Cabang</option>
+                    {cabangList.map((c) => (
+                      <option key={c.id} value={c.nama}>{c.nama}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Pilih Tahun</label>
+                  <select
+                    required
+                    className="w-full border rounded-lg p-2 bg-white focus:ring-2 focus:ring-[#581c87] outline-none text-gray-900"
+                    value={targetForm.tahun}
+                    onChange={(e) => setTargetForm({ ...targetForm, tahun: e.target.value })}
+                  >
+                    {targetTahunOptions.map((y) => (
+                      <option key={y} value={y}>{y}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Target Capaian (Rupiah)</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">Rp</span>
+                  <input
+                    required
+                    type="text"
+                    inputMode="numeric"
+                    className="w-full border rounded-lg p-2 pl-10 focus:ring-2 focus:ring-[#581c87] outline-none text-gray-900"
+                    placeholder="1.000.000"
+                    value={targetForm.targetCapaianInput}
+                    onChange={(e) =>
+                      setTargetForm({
+                        ...targetForm,
+                        targetCapaianInput: formatRibuan(e.target.value),
+                      })
+                    }
+                  />
+                </div>
+                {targetCapaianValue > 0 && (
+                  <p className="text-xs text-gray-500 mt-1">= {formatRupiah(targetCapaianValue)}</p>
+                )}
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Target Surplus (%)</label>
+                <div className="relative">
+                  <input
+                    required
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    className="w-full border rounded-lg p-2 pr-8 focus:ring-2 focus:ring-[#581c87] outline-none text-gray-900"
+                    placeholder="20"
+                    value={targetForm.targetSurplus}
+                    onChange={(e) => setTargetForm({ ...targetForm, targetSurplus: e.target.value })}
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 text-sm">%</span>
+                </div>
+              </div>
+              <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm">
+                <div className="flex justify-between items-center">
+                  <span className="text-green-800">Target Surplus Nominal</span>
+                  <span className="font-bold text-green-700">
+                    {formatRupiah(nominalTargetSurplus)}
+                  </span>
+                </div>
+                <p className="text-xs text-green-700/80 mt-1">
+                  {targetCapaianValue > 0 && targetSurplusValue > 0
+                    ? `= ${formatRupiah(targetCapaianValue)} × ${targetSurplusValue}%`
+                    : "Isi Target Capaian dan persentase Target Surplus untuk melihat hasil."}
+                </p>
               </div>
               <button disabled={submitting} type="submit" className="w-full bg-[#581c87] text-white py-2 rounded-lg hover:bg-[#45156b] transition font-medium mt-2">
                 {submitting ? "Menyimpan..." : "Simpan Data"}
