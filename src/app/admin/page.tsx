@@ -166,15 +166,21 @@ export default function AdminDashboard() {
         // `jenis + tanggal` akan ditolak Firestore (failed-precondition) — dan
         // error yang di-catch membuat total tampil 0, padahal datanya ada.
         //
-        // Solusi: pakai urutan DESC yang index-nya sudah ada, kemudikan balikkan
-        // batas rentangnya (tanggal < nextYear dan > startOfYear tetap valid
-        // untuk orderBy DESC), lalu pisahkan jenis & jumlahkan di sisi klien.
+        // Solusi: pakai urutan DESC yang index-nya sudah ada, lalu pisahkan jenis
+        // & jumlahkan di sisi klien.
+        //
+        // PENTING batas bawah harus INKLUSIF (`>=`, bukan `>`). Data pembayaran
+        // dari Laporan Penerimaan disimpan dengan tanggal pembayaran yang
+        // di-normalisasi ke 00:00 WIB = 17:00 UTC hari sebelumnya (Timestamp dari
+        // input tanggal). Dengan `>`, seluruh transaksi pada 1 Jan 00:00 WIB
+        // terlewat (mis. 9 dari 12 dokumen tahun 2027) sehingga total tidak sama
+        // dengan halaman Arus Kas yang memfilter inklusif.
         const snap = await getDocs(
           query(
             collection(db, "arus_kas"),
             ...(selectedCabang ? [where("cabang", "==", selectedCabang)] : []),
             where("tanggal", "<", startOfNextYear),
-            where("tanggal", ">", startOfYear),
+            where("tanggal", ">=", startOfYear),
             orderBy("tanggal", "desc"),
             limit(MASTER_MAX)
           )
@@ -291,6 +297,18 @@ export default function AdminDashboard() {
     return { jumlah: tersaring.length, capaian, surplusNominal };
   }, [targetKeuanganList, selectedCabang, tahunKeuangan]);
 
+  // Persentase pemasukan terhadap target capaian (0% bila target belum ada/0).
+  const persenPemasukanDariTarget = useMemo(() => {
+    if (!targetAktif.capaian) return 0;
+    return (keuangan.pemasukan / targetAktif.capaian) * 100;
+  }, [keuangan.pemasukan, targetAktif.capaian]);
+
+  // Persentase saldo akhir terhadap total pemasukan (0% bila pemasukan 0).
+  const persenSaldoDariPemasukan = useMemo(() => {
+    if (!keuangan.pemasukan) return 0;
+    return (keuangan.saldo / keuangan.pemasukan) * 100;
+  }, [keuangan.saldo, keuangan.pemasukan]);
+
   const kelasTotals = useMemo(() => {
     return kelasStatsList.reduce(
       (acc, item) => ({
@@ -368,9 +386,23 @@ export default function AdminDashboard() {
                 </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-center">
-                <KeuanganCard icon={<ArrowDown />} title="Total Pemasukan" value={formatCurrency(keuangan.pemasukan)} color="text-green-600" bgColor="bg-green-50" />
+                <KeuanganCard
+                  icon={<ArrowDown />}
+                  title="Total Pemasukan"
+                  value={formatCurrency(keuangan.pemasukan)}
+                  color="text-green-600"
+                  bgColor="bg-green-50"
+                  subtitle={`${persenPemasukanDariTarget.toFixed(1)}% dari target capaian`}
+                />
                 <KeuanganCard icon={<ArrowUp />} title="Total Pengeluaran" value={formatCurrency(keuangan.pengeluaran)} color="text-red-600" bgColor="bg-red-50" />
-                <KeuanganCard icon={<Scale />} title="Saldo Akhir" value={formatCurrency(keuangan.saldo)} color="text-blue-600" bgColor="bg-blue-50" />
+                <KeuanganCard
+                  icon={<Scale />}
+                  title="Saldo Akhir"
+                  value={formatCurrency(keuangan.saldo)}
+                  color="text-blue-600"
+                  bgColor="bg-blue-50"
+                  subtitle={`${persenSaldoDariPemasukan.toFixed(1)}% dari total pemasukan`}
+                />
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-center mt-4">
                 <KeuanganCard
