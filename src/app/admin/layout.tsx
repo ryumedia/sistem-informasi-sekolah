@@ -231,6 +231,7 @@ export default function AdminLayout({
     {
       name: "Agenda", href: "/admin/agenda", roles: ["Admin", "Kepala Sekolah", "Direktur", "Yayasan"] },
     { name: "Survey", href: "/admin/survey", roles: ["Admin", "Kepala Sekolah", "Direktur"] },
+    { name: "Pendataan", href: "/admin/pendataan", roles: ["Admin", "Kepala Sekolah", "Direktur"] },
     {
       name: "Pendaftaran",
       href: "#",
